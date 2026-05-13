@@ -1,0 +1,7 @@
+onlyBuiltDependencies:
+  - '@clerk/shared'
+  - '@sentry/cli'
+  - esbuild
+  - protobufjs
+  - sharp
+  - unrs-resolver
