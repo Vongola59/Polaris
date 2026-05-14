@@ -1,19 +1,25 @@
 import { useCallback } from "react";
 
+import { useShallow } from "zustand/react/shallow";
+
 import { useEditorStore } from "../store/use-editor-store";
 import { Id } from "../../../../convex/_generated/dataModel";
 
 export const useEditor = (projectId: Id<"projects">) => {
   const store = useEditorStore();
-  const tabState = useEditorStore((state) => state.getTabState(projectId));
+  const tabState = useEditorStore(
+    useShallow((state) => state.getTabState(projectId))
+  );
 
   const openFile = useCallback(
     (
       fileId: Id<"files">,
       options: { pinned: boolean },
-  ) => {
-    store.openFile(projectId, fileId, options);
-  }, [store, projectId]);
+    ) => {
+      store.openFile(projectId, fileId, options);
+    },
+    [store, projectId]
+  );
 
   const closeTab = useCallback(
     (fileId: Id<"files">) => {

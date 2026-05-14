@@ -13,6 +13,12 @@ import { Id } from "../../../../convex/_generated/dataModel";
 let webcontainerInstance: WebContainer | null = null;
 let bootPromise: Promise<WebContainer> | null = null;
 
+// Terminal output maximum length (50KB)
+const MAX_TERMINAL_OUTPUT = 50 * 1024;
+
+// File sync debounce delay (300ms)
+const FILE_SYNC_DEBOUNCE_MS = 300;
+
 const isExpectedAbort = (error: unknown): boolean => {
   if (!(error instanceof Error)) return false;
   const message = error.message.toLowerCase();
@@ -64,9 +70,25 @@ export const useWebContainer = ({
 
   const containerRef = useRef<WebContainer | null>(null);
   const hasStartedRef = useRef(false);
+  const syncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastFileContentsRef = useRef<Map<string, string>>(new Map());
 
   // Fetch files from Convex (auto-updates on changes)
   const files = useFiles(projectId);
+
+  // Safely append terminal output with length limit
+  const appendOutput = useCallback((data: string) => {
+    setTerminalOutput((prev) => {
+      const combined = prev + data;
+      if (combined.length > MAX_TERMINAL_OUTPUT) {
+        // Keep only the last MAX_TERMINAL_OUTPUT bytes
+        const overflow = combined.length - MAX_TERMINAL_OUTPUT;
+        const cutIndex = combined.indexOf("\n", overflow) || overflow;
+        return combined.slice(cutIndex);
+      }
+      return combined;
+    });
+  }, []);
 
   // Initial boot and mount
   useEffect(() => {
@@ -83,17 +105,20 @@ export const useWebContainer = ({
         setStatus("booting");
         setError(null);
         setTerminalOutput("");
-
-        const appendOutput = (data: string) => {
-          if (disposed) return;
-          setTerminalOutput((prev) => prev + data);
-        };
+        lastFileContentsRef.current.clear();
 
         const container = await getWebContainer();
         containerRef.current = container;
 
         const fileTree = buildFileTree(files);
         await container.mount(fileTree);
+
+        // Cache initial file contents for later comparison
+        for (const file of files) {
+          if (file.type === "file" && file.content) {
+            lastFileContentsRef.current.set(file._id, file.content);
+          }
+        }
 
         container.on("server-ready", (_port, url) => {
           if (disposed) return;
@@ -111,7 +136,9 @@ export const useWebContainer = ({
         installProcess.output.pipeTo(
           new WritableStream({
             write(data) {
-              appendOutput(data);
+              if (!disposed) {
+                appendOutput(data);
+              }
             },
           })
         ).catch((error) => {
@@ -136,7 +163,9 @@ export const useWebContainer = ({
         devProcess.output.pipeTo(
           new WritableStream({
             write(data) {
-              appendOutput(data);
+              if (!disposed) {
+                appendOutput(data);
+              }
             },
           })
         ).catch((error) => {
@@ -182,21 +211,52 @@ export const useWebContainer = ({
     restartKey,
     settings?.devCommand,
     settings?.installCommand,
+    appendOutput,
   ]);
 
-  // Sync file changes (hot-reload)
+  // Sync file changes (hot-reload) with debounce
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !files || status !== "running") return;
 
-    const filesMap = new Map(files.map((f) => [f._id, f]));
-
-    for (const file of files) {
-      if (file.type !== "file" || file.storageId || !file.content) continue;
-
-      const filePath = getFilePath(file, filesMap);
-      container.fs.writeFile(filePath, file.content);
+    // Clear previous timeout if exists
+    if (syncTimeoutRef.current) {
+      clearTimeout(syncTimeoutRef.current);
     }
+
+    syncTimeoutRef.current = setTimeout(() => {
+      const filesMap = new Map(files.map((f) => [f._id, f]));
+      const changes: { filePath: string; content: string }[] = [];
+
+      for (const file of files) {
+        if (file.type !== "file" || file.storageId || !file.content) continue;
+
+        // Only sync if content actually changed
+        const previousContent = lastFileContentsRef.current.get(file._id);
+        if (previousContent === file.content) continue;
+
+        // Update cache
+        lastFileContentsRef.current.set(file._id, file.content);
+
+        const filePath = getFilePath(file, filesMap);
+        changes.push({ filePath, content: file.content });
+      }
+
+      // Batch write files
+      if (changes.length > 0) {
+        void Promise.all(
+          changes.map(({ filePath, content }) =>
+            container.fs.writeFile(filePath, content)
+          )
+        );
+      }
+    }, FILE_SYNC_DEBOUNCE_MS);
+
+    return () => {
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+      }
+    };
   }, [files, status]);
 
   // Reset refs/container when disabled; UI state is masked in the return payload.
@@ -205,6 +265,10 @@ export const useWebContainer = ({
       teardownWebContainer();
       containerRef.current = null;
       hasStartedRef.current = false;
+      lastFileContentsRef.current.clear();
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+      }
     }
   }, [enabled]);
 
@@ -213,6 +277,10 @@ export const useWebContainer = ({
     teardownWebContainer();
     containerRef.current = null;
     hasStartedRef.current = false;
+    lastFileContentsRef.current.clear();
+    if (syncTimeoutRef.current) {
+      clearTimeout(syncTimeoutRef.current);
+    }
     setStatus("idle");
     setPreviewUrl(null);
     setError(null);

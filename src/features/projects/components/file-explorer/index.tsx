@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useState } from "react"
 import { ChevronRightIcon, CopyMinusIcon, FilePlusCornerIcon, FolderPlusIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -15,16 +15,13 @@ import { CreateInput } from "./create-input"
 import { LoadingRow } from "./loading-row"
 import { Tree } from "./tree"
 
-export const FileExplorer = ({ 
+export const FileExplorer = memo(({
   projectId
-}: { 
+}: {
   projectId: Id<"projects">
 }) => {
   const [isOpen, setIsOpen] = useState(true);
-  const [collapseKey, setCollapseKey] = useState(0);
-  const [creating, setCreating] = useState<"file" | "folder" | null>(
-    null
-  );
+  const [creating, setCreating] = useState<"file" | "folder" | null>(null);
 
   const project = useProject(projectId);
   const rootFiles = useFolderContents({
@@ -53,6 +50,26 @@ export const FileExplorer = ({
     }
   };
 
+  const handleToggleCreateFile = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setIsOpen(true);
+    setCreating("file");
+  };
+
+  const handleToggleCreateFolder = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setIsOpen(true);
+    setCreating("folder");
+  };
+
+  const handleCollapseAll = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setIsOpen(false);
+  };
+
   return (
     <div className="h-full bg-sidebar">
       <ScrollArea>
@@ -72,33 +89,19 @@ export const FileExplorer = ({
           </p>
           <div className="opacity-0 group-hover/project:opacity-100 transition-none duration-0 flex items-center gap-0.5 ml-auto">
             <button
-              onClick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                setIsOpen(true);
-                setCreating("file");
-              }}
+              onClick={handleToggleCreateFile}
               className="w-7 h-5 flex items-center justify-center"
             >
               <FilePlusCornerIcon className="size-3.5" />
             </button>
             <button
-              onClick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                setIsOpen(true);
-                setCreating("folder");
-              }}
+              onClick={handleToggleCreateFolder}
               className="w-7 h-5  flex items-center justify-center"
             >
               <FolderPlusIcon className="size-3.5" />
             </button>
             <button
-              onClick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                setCollapseKey((prev) => prev + 1);
-              }}
+              onClick={handleCollapseAll}
               className="w-7 h-5 flex items-center justify-center"
             >
               <CopyMinusIcon className="size-3.5" />
@@ -118,7 +121,7 @@ export const FileExplorer = ({
             )}
             {rootFiles?.map((item) => (
               <Tree
-                key={`${item._id}-${collapseKey}`}
+                key={item._id}
                 item={item}
                 level={0}
                 projectId={projectId}
@@ -129,4 +132,4 @@ export const FileExplorer = ({
       </ScrollArea>
     </div>
   )
-}
+})

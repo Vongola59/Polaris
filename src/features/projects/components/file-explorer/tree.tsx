@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 
 import { ChevronRightIcon } from "lucide-react";
 import { FileIcon, FolderIcon } from "@react-symbols/icons/utils";
@@ -21,15 +21,17 @@ import { RenameInput } from "./rename-input";
 import { TreeItemWrapper } from "./tree-item-wrapper";
 import { Doc, Id } from "../../../../../convex/_generated/dataModel";
 
-export const Tree = ({
-  item,
-  level = 0,
-  projectId,
-}: {
+interface TreeProps {
   item: Doc<"files">;
   level?: number;
   projectId: Id<"projects">;
-}) => {
+}
+
+const TreeInternal = ({
+  item,
+  level = 0,
+  projectId,
+}: TreeProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [creating, setCreating] = useState<"file" | "folder" | null>(null);
@@ -53,7 +55,7 @@ export const Tree = ({
     enabled: item.type === "folder" && isOpen,
   });
 
-  const handleRename = (newName: string) => {
+  const handleRename = useCallback((newName: string) => {
     setIsRenaming(false);
 
     if (newName === item.name) {
@@ -61,9 +63,9 @@ export const Tree = ({
     }
 
     renameFile({ id: item._id, newName });
-  };
+  }, [item._id, item.name, renameFile]);
 
-  const handleCreate = (name: string) => {
+  const handleCreate = useCallback((name: string) => {
     setCreating(null);
 
     if (creating === "file") {
@@ -80,12 +82,12 @@ export const Tree = ({
         parentId: item._id,
       });
     }
-  };
+  }, [creating, createFile, createFolder, item._id, projectId]);
 
-  const startCreating =(type: "file" | "folder") => {
+  const startCreating = useCallback((type: "file" | "folder") => {
     setIsOpen(true);
     setCreating(type);
-  };
+  }, []);
 
   if (item.type === "file") {
     const fileName = item.name;
@@ -103,28 +105,40 @@ export const Tree = ({
       );
     }
 
+    const handleDeleteFile = useCallback(() => {
+      closeTab(item._id);
+      deleteFile({ id: item._id });
+    }, [closeTab, deleteFile, item._id]);
+
+    const handleOpenFile = useCallback(() => {
+      openFile(item._id, { pinned: false });
+    }, [openFile, item._id]);
+
+    const handlePinFile = useCallback(() => {
+      openFile(item._id, { pinned: true });
+    }, [openFile, item._id]);
+
+    const handleOpenRename = useCallback(() => {
+      setIsRenaming(true);
+    }, []);
+
     return (
       <TreeItemWrapper
         item={item}
         level={level}
         isActive={isActive}
-        onClick={() => openFile(item._id, { pinned: false })}
-        onDoubleClick={() => openFile(item._id, { pinned: true })}
-        onRename={() => setIsRenaming(true)}
-        onDelete={() => {
-          closeTab(item._id);
-          deleteFile({ id: item._id })
-        }}
+        onClick={handleOpenFile}
+        onDoubleClick={handlePinFile}
+        onRename={handleOpenRename}
+        onDelete={handleDeleteFile}
       >
         <FileIcon fileName={fileName} autoAssign className="size-4" />
         <span className="truncate text-sm">{fileName}</span>
       </TreeItemWrapper>
-    )
+    );
   }
 
-  const folderName = item.name;
-
-  const folderRender = (
+  const folderRender = useMemo(() => (
     <>
       <div className="flex items-center gap-0.5">
         <ChevronRightIcon
@@ -133,17 +147,29 @@ export const Tree = ({
             isOpen && "rotate-90"
           )}
         />
-        <FolderIcon folderName={folderName} className="size-4" />
+        <FolderIcon folderName={item.name} className="size-4" />
       </div>
-      <span className="truncate text-sm">{folderName}</span>
+      <span className="truncate text-sm">{item.name}</span>
     </>
-  )
+  ), [isOpen, item.name]);
+
+  const handleToggleOpen = useCallback(() => {
+    setIsOpen((value) => !value);
+  }, []);
+
+  const handleOpenRename = useCallback(() => {
+    setIsRenaming(true);
+  }, []);
+
+  const handleDeleteFolder = useCallback(() => {
+    deleteFile({ id: item._id });
+  }, [deleteFile, item._id]);
 
   if (creating) {
     return (
       <>
         <button
-          onClick={() => setIsOpen((value) => !value)}
+          onClick={handleToggleOpen}
           className="group flex items-center gap-1 h-5.5 hover:bg-accent/30 w-full"
           style={{ paddingLeft: getItemPadding(level, false) }}
         >
@@ -169,7 +195,7 @@ export const Tree = ({
           </>
         )}
       </>
-    )
+    );
   }
 
   if (isRenaming) {
@@ -177,7 +203,7 @@ export const Tree = ({
       <>
         <RenameInput
           type="folder"
-          defaultValue={folderName}
+          defaultValue={item.name}
           isOpen={isOpen}
           level={level}
           onSubmit={handleRename}
@@ -197,7 +223,7 @@ export const Tree = ({
           </>
         )}
       </>
-    )
+    );
   }
 
   return (
@@ -205,11 +231,9 @@ export const Tree = ({
       <TreeItemWrapper
         item={item}
         level={level}
-        onClick={() => setIsOpen((value) => !value)}
-        onRename={() => setIsRenaming(true)}
-        onDelete={() => {
-          deleteFile({ id: item._id })
-        }}
+        onClick={handleToggleOpen}
+        onRename={handleOpenRename}
+        onDelete={handleDeleteFolder}
         onCreateFile={() => startCreating("file")}
         onCreateFolder={() => startCreating("folder")}
       >
@@ -231,3 +255,12 @@ export const Tree = ({
     </>
   );
 };
+
+export const Tree = memo(TreeInternal, (prevProps, nextProps) => {
+  if (prevProps.item._id !== nextProps.item._id) return false;
+  if (prevProps.item.name !== nextProps.item.name) return false;
+  if (prevProps.item.type !== nextProps.item.type) return false;
+  if (prevProps.level !== nextProps.level) return false;
+  if (prevProps.projectId !== nextProps.projectId) return false;
+  return true;
+});
