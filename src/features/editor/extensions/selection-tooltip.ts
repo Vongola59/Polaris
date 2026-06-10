@@ -28,11 +28,6 @@ const createTooltipForSelection = (
         dom.className =
           "bg-popover text-popover-foreground z-50 rounded-sm border border-input p-1 shadow-md flex items-center gap-2 text-sm";
 
-        const addToChatButton = document.createElement("button");
-        addToChatButton.textContent = "Add to Chat";
-        addToChatButton.className =
-            "font-sans p-1 px-2 hover:bg-foreground/10 rounded-sm";
-        
         const quickEditButton = document.createElement("button");
         quickEditButton.className =
           "font-sans p-1 px-2 hover:bg-foreground/10 rounded-sm flex items-center gap-1";
@@ -55,7 +50,6 @@ const createTooltipForSelection = (
           }
         };
 
-        dom.appendChild(addToChatButton);
         dom.appendChild(quickEditButton);
 
         return { dom };

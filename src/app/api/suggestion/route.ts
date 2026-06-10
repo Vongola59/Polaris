@@ -1,7 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { siliconflowChatCompletion } from "@/lib/ai";
-// import { google } from "@ai-sdk/google";
 
 const SUGGESTION_PROMPT = `You are a code suggestion assistant.
 

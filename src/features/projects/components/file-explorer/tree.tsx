@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState, useRef, useEffect } from "react";
 
 import { ChevronRightIcon } from "lucide-react";
 import { FileIcon, FolderIcon } from "@react-symbols/icons/utils";
@@ -21,6 +21,8 @@ import { RenameInput } from "./rename-input";
 import { TreeItemWrapper } from "./tree-item-wrapper";
 import { Doc, Id } from "../../../../../convex/_generated/dataModel";
 
+const RENAME_DEBOUNCE_DELAY = 300;
+
 interface TreeProps {
   item: Doc<"files">;
   level?: number;
@@ -35,6 +37,8 @@ const TreeInternal = ({
   const [isOpen, setIsOpen] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [creating, setCreating] = useState<"file" | "folder" | null>(null);
+
+  const renameDebounceTimer = useRef<number | null>(null);
 
   const renameFile = useRenameFile({
     projectId,
@@ -62,8 +66,25 @@ const TreeInternal = ({
       return;
     }
 
-    renameFile({ id: item._id, newName });
+    // Cancel any pending rename request
+    if (renameDebounceTimer.current !== null) {
+      clearTimeout(renameDebounceTimer.current);
+    }
+
+    // Debounce the rename to prevent rapid consecutive renames
+    renameDebounceTimer.current = window.setTimeout(() => {
+      renameFile({ id: item._id, newName });
+    }, RENAME_DEBOUNCE_DELAY);
   }, [item._id, item.name, renameFile]);
+
+  // Cleanup debounce timer on unmount
+  useEffect(() => {
+    return () => {
+      if (renameDebounceTimer.current !== null) {
+        clearTimeout(renameDebounceTimer.current);
+      }
+    };
+  }, []);
 
   const handleCreate = useCallback((name: string) => {
     setCreating(null);
