@@ -159,7 +159,7 @@ Polaris 内置了强大的 AI 编程助手，基于 Inngest Agent Kit 框架构�
 - **Node.js**: 20.0.0 或更高版本
 - **pnpm**: 8.0.0 或更高版本（推荐使用最新版本）
 - **Git**: 用于版本控制（可选）
-- **浏览器**: Chrome、Firefox、Safari 或 Edge 的最新版本
+- **浏览器**: Chrome 或 Edge 的最新版本，不太推荐 Safari 预览时不兼容
 
 ### 安装依赖
 ```bash

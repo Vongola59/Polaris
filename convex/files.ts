@@ -181,6 +181,7 @@ export const createFile = mutation({
       type: "file",
       parentId: args.parentId,
       updatedAt: now,
+      version: 1,
     });
 
     await ctx.db.patch("projects", args.projectId, {
@@ -232,6 +233,7 @@ export const createFolder = mutation({
       type: "folder",
       parentId: args.parentId,
       updatedAt: now,
+      version: 1,
     });
 
     await ctx.db.patch("projects", args.projectId, {
@@ -365,6 +367,7 @@ export const updateFile = mutation({
   args: {
     id: v.id("files"),
     content: v.string(),
+    version: v.number(), // Version number for conflict detection
   },
   handler: async (ctx, args) => {
     const identity = await verifyAuth(ctx);
@@ -383,11 +386,17 @@ export const updateFile = mutation({
       throw new Error("Unauthorized to access this project");
     }
 
+    // Check for version conflict
+    if (file.version !== args.version) {
+      throw new Error("File has been modified by another user. Please refresh and try again.");
+    }
+
     const now = Date.now();
 
     await ctx.db.patch("files", args.id, {
       content: args.content,
       updatedAt: now,
+      version: file.version + 1,
     });
 
     await ctx.db.patch("projects", file.projectId, {

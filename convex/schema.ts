@@ -38,6 +38,7 @@ export default defineSchema({
     content: v.optional(v.string()), // Text files only
     storageId: v.optional(v.id("_storage")), // Binary files only
     updatedAt: v.number(),
+    version: v.number(), // Version number for conflict detection
   })
     .index("by_project", ["projectId"])
     .index("by_parent", ["parentId"])

@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useFile, useUpdateFile } from "@/features/projects/hooks/use-files";
 
@@ -8,7 +8,7 @@ import { useEditor } from "../hooks/use-editor";
 import { TopNavigation } from "./top-navigation";
 import { FileBreadcrumbs } from "./file-breadcrumbs";
 import { Id } from "../../../../convex/_generated/dataModel";
-import { AlertTriangleIcon } from "lucide-react";
+import { AlertTriangleIcon, RefreshCwIcon } from "lucide-react";
 
 const DEBOUNCE_MS = 1500;
 
@@ -17,18 +17,35 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
   const activeFile = useFile(activeTabId);
   const updateFile = useUpdateFile();
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [conflictError, setConflictError] = useState<string | null>(null);
 
   const isActiveFileBinary = activeFile && activeFile.storageId;
   const isActiveFileText = activeFile && !activeFile.storageId;
 
   // Cleanup pending debounced updates on unmount or file change
   useEffect(() => {
+    setConflictError(null);
     return () => {
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current);
       }
     };
   }, [activeTabId]);
+
+  const handleUpdateFile = (fileId: Id<"files">, content: string) => {
+    if (!activeFile) return;
+
+    updateFile(
+      { id: fileId, content, version: activeFile.version }
+    ).catch((error) => {
+      const errorMessage = error instanceof Error ? error.message : "Unknown error";
+      
+      // Check for version conflict
+      if (errorMessage.includes("modified by another user")) {
+        setConflictError("File has been modified by AI. Please refresh to see the latest version.");
+      }
+    });
+  };
 
   return (
     <div className="h-full flex flex-col">
@@ -49,20 +66,37 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
           </div>
         )}
         {isActiveFileText && (
-          <CodeEditor
-            key={activeFile._id}
-            fileName={activeFile.name}
-            initialValue={activeFile.content}
-            onChange={(content: string) => {
-              if (timeoutRef.current) {
-                clearTimeout(timeoutRef.current);
-              }
+          <>
+            {conflictError && (
+              <div className="flex items-center justify-between px-4 py-2 bg-yellow-500/10 border-b border-yellow-500/20">
+                <div className="flex items-center gap-2 text-sm text-yellow-600 dark:text-yellow-400">
+                  <AlertTriangleIcon className="size-4" />
+                  <span>{conflictError}</span>
+                </div>
+                <button
+                  onClick={() => window.location.reload()}
+                  className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-yellow-700 dark:text-yellow-300 bg-yellow-500/20 hover:bg-yellow-500/30 rounded-md transition-colors"
+                >
+                  <RefreshCwIcon className="size-3" />
+                  Refresh
+                </button>
+              </div>
+            )}
+            <CodeEditor
+              key={activeFile._id}
+              fileName={activeFile.name}
+              initialValue={activeFile.content}
+              onChange={(content: string) => {
+                if (timeoutRef.current) {
+                  clearTimeout(timeoutRef.current);
+                }
 
-              timeoutRef.current = setTimeout(() => {
-                updateFile({ id: activeFile._id, content });
-              }, DEBOUNCE_MS);
-            }}
-          />
+                timeoutRef.current = setTimeout(() => {
+                  handleUpdateFile(activeFile._id, content);
+                }, DEBOUNCE_MS);
+              }}
+            />
+          </>
         )}
         {isActiveFileBinary && (
           <div className="size-full flex items-center justify-center">

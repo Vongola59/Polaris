@@ -30,35 +30,9 @@ export const useUpdateFile = () => {
 };
  
 export const useCreateFile = () => {
-  return useMutation(api.files.createFile).withOptimisticUpdate(
-    (localStore, args) => {
-      const existingFiles = localStore.getQuery(api.files.getFolderContents, {
-        projectId: args.projectId,
-        parentId: args.parentId,
-      });
-
-      if (existingFiles !== undefined) {
-        // eslint-disable-next-line react-hooks/purity -- optimistic update callback runs on mutation, not render
-        const now = Date.now();
-        const newFile = {
-          _id: crypto.randomUUID() as Id<"files">,
-          _creationTime: now,
-          projectId: args.projectId,
-          parentId: args.parentId,
-          name: args.name,
-          content: args.content,
-          type: "file" as const,
-          updatedAt: now,
-        };
-
-        localStore.setQuery(
-          api.files.getFolderContents,
-          { projectId: args.projectId, parentId: args.parentId },
-          sortFiles([...existingFiles, newFile])
-        );
-      }
-    }
-  );
+  return useMutation(api.files.createFile);
+  // Note: Removed optimistic update for file content to avoid 5MB cache limit issues
+  // File content can be large, so we wait for server confirmation instead
 };
 
 export const useCreateFolder = () => {
@@ -80,6 +54,7 @@ export const useCreateFolder = () => {
           name: args.name,
           type: "folder" as const,
           updatedAt: now,
+          version: 1,
         };
 
         localStore.setQuery(

@@ -1,12 +1,11 @@
 import { create } from "zustand";
-
 import { Id } from "../../../../convex/_generated/dataModel";
 
 interface TabState {
   openTabs: Id<"files">[];
   activeTabId: Id<"files"> | null;
   previewTabId: Id<"files"> | null;
-};
+}
 
 const defaultTabState: TabState = {
   openTabs: [],
@@ -14,8 +13,10 @@ const defaultTabState: TabState = {
   previewTabId: null,
 };
 
+type ProjectTabRecord = Record<string, TabState>;
+
 interface EditorStore {
-  tabs: Map<Id<"projects">, TabState>;
+  tabs: ProjectTabRecord;
   getTabState: (projectId: Id<"projects">) => TabState;
   openFile: (
     projectId: Id<"projects">,
@@ -25,96 +26,120 @@ interface EditorStore {
   closeTab: (projectId: Id<"projects">, fileId: Id<"files">) => void;
   closeAllTabs: (projectId: Id<"projects">) => void;
   setActiveTab: (projectId: Id<"projects">, fileId: Id<"files">) => void;
-};
+}
 
 export const useEditorStore = create<EditorStore>()((set, get) => ({
-  tabs: new Map(),
+  tabs: {},
 
   getTabState: (projectId) => {
-    return get().tabs.get(projectId) ?? defaultTabState;
+    const key = projectId.toString();
+    return get().tabs[key] ?? defaultTabState;
   },
 
   openFile: (projectId, fileId, { pinned }) => {
-    const tabs = new Map(get().tabs);
-    const state = tabs.get(projectId) ?? defaultTabState;
+    const key = projectId.toString();
+    const prevTabs = get().tabs;
+    const state = prevTabs[key] ?? defaultTabState;
     const { openTabs, previewTabId } = state;
     const isOpen = openTabs.includes(fileId);
 
-    // Case 1: Opening as preview - replace existing preview or add new
-    if (!isOpen && !pinned) {
-      const newTabs = previewTabId
-        ? openTabs.map((id) => (id === previewTabId) ? fileId : id)
-        : [...openTabs, fileId]
+    const nextTabs = { ...prevTabs };
 
-      tabs.set(projectId, {
-        openTabs: newTabs,
+    if (!isOpen && !pinned) {
+      let newOpenTabs: Id<"files">[];
+      if (previewTabId) {
+        newOpenTabs = openTabs.map((id) =>
+          id === previewTabId ? fileId : id
+        );
+      } else {
+        newOpenTabs = [...openTabs, fileId];
+      }
+
+      nextTabs[key] = {
+        ...state,
+        openTabs: newOpenTabs,
         activeTabId: fileId,
         previewTabId: fileId,
-      });
-      set({ tabs });
+      };
+      set({ tabs: nextTabs });
       return;
     }
 
-    // Case 2: Opening as pinned - add new tab
     if (!isOpen && pinned) {
-      tabs.set(projectId, {
+      nextTabs[key] = {
         ...state,
         openTabs: [...openTabs, fileId],
         activeTabId: fileId,
-      });
-      set({ tabs });
+      };
+      set({ tabs: nextTabs });
       return;
     }
 
-    // Case 3: File already open - just activate (and pin if double-clicked)
-    const shouldPin = pinned && previewTabId === fileId;
-    tabs.set(projectId, {
+    const shouldUnPreview = pinned && previewTabId === fileId;
+    nextTabs[key] = {
       ...state,
       activeTabId: fileId,
-      previewTabId: shouldPin ? null : previewTabId,
-    });
-    set({ tabs });
+      previewTabId: shouldUnPreview ? null : previewTabId,
+    };
+    set({ tabs: nextTabs });
   },
 
   closeTab: (projectId, fileId) => {
-    const tabs = new Map(get().tabs);
-    const state = tabs.get(projectId) ?? defaultTabState;
+    const key = projectId.toString();
+    const prevTabs = get().tabs;
+    const state = prevTabs[key] ?? defaultTabState;
     const { openTabs, activeTabId, previewTabId } = state;
     const tabIndex = openTabs.indexOf(fileId);
 
     if (tabIndex === -1) return;
 
-    const newTabs = openTabs.filter((id) => id !== fileId);
+    const newOpenTabs = openTabs.filter((id) => id !== fileId);
+    let newActiveTabId: Id<"files"> | null = activeTabId;
 
-    let newActiveTabId = activeTabId;
     if (activeTabId === fileId) {
-      if (newTabs.length === 0) {
+      if (newOpenTabs.length === 0) {
         newActiveTabId = null;
-      } else if (tabIndex >= newTabs.length) {
-        newActiveTabId = newTabs[newTabs.length - 1];
       } else {
-        newActiveTabId = newTabs[tabIndex];
+        const nextIdx = Math.min(tabIndex, newOpenTabs.length - 1);
+        newActiveTabId = newOpenTabs[nextIdx];
       }
     }
 
-    tabs.set(projectId, {
-      openTabs: newTabs,
-      activeTabId: newActiveTabId,
-      previewTabId: previewTabId === fileId ? null : previewTabId,
-    });
-    set({ tabs });
+    set(state => ({
+      tabs: {
+        ...state.tabs,
+        [key]: {
+          openTabs: newOpenTabs,
+          activeTabId: newActiveTabId,
+          previewTabId: previewTabId === fileId ? null : previewTabId,
+        }
+      }
+    }));
   },
 
   closeAllTabs: (projectId) => {
-    const tabs = new Map(get().tabs);
-    tabs.set(projectId, defaultTabState);
-    set({ tabs });
+    const key = projectId.toString();
+    set((state) => ({
+      tabs: {
+        ...state.tabs,
+        [key]: defaultTabState,
+      },
+    }));
   },
 
   setActiveTab: (projectId, fileId) => {
-    const tabs = new Map(get().tabs);
-    const state = tabs.get(projectId) ?? defaultTabState;
-    tabs.set(projectId, { ...state, activeTabId: fileId });
-    set({ tabs });
+    const key = projectId.toString();
+    set((state) => {
+      const current = state.tabs[key] ?? defaultTabState;
+      return {
+        tabs: {
+          ...state.tabs,
+          [key]: {
+            ...current,
+            activeTabId: fileId,
+          },
+        },
+      };
+    });
   },
 }));

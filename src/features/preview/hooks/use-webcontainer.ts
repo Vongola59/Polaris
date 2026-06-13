@@ -102,6 +102,20 @@ export const useWebContainer = ({
     const start = async () => {
       try {
         if (disposed) return;
+
+        // Check browser compatibility before booting
+        const hasSharedArrayBuffer = typeof SharedArrayBuffer !== "undefined";
+        const hasWasm = typeof WebAssembly === "object";
+        const hasServiceWorker = "serviceWorker" in navigator;
+        if (!hasSharedArrayBuffer || !hasWasm || !hasServiceWorker) {
+          if (disposed) return;
+          setError(
+            "WebContainer is not supported in this browser. Please use Chrome or Edge for the best experience."
+          );
+          setStatus("error");
+          return;
+        }
+
         setStatus("booting");
         setError(null);
         setTerminalOutput("");

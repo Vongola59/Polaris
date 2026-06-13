@@ -190,6 +190,7 @@ export const updateFile = mutation({
     internalKey: v.string(),
     fileId: v.id("files"),
     content: v.string(),
+    version: v.number(),
   },
   handler: async (ctx, args) => {
     validateInternalKey(args.internalKey);
@@ -200,9 +201,15 @@ export const updateFile = mutation({
       throw new Error("File not found");
     }
 
+    // Check for version conflict
+    if (file.version !== args.version) {
+      throw new Error("File has been modified by another user. Please refresh and try again.");
+    }
+
     await ctx.db.patch(args.fileId, {
       content: args.content,
       updatedAt: Date.now(),
+      version: file.version + 1,
     });
 
     return args.fileId;
@@ -243,6 +250,7 @@ export const createFile = mutation({
       type: "file",
       parentId: args.parentId,
       updatedAt: Date.now(),
+      version: 1,
     });
 
     return fileId;
@@ -295,6 +303,7 @@ export const createFiles = mutation({
         type: "file",
         parentId: args.parentId,
         updatedAt: Date.now(),
+        version: 1,
       });
 
       results.push({ name: file.name, fileId });
@@ -336,6 +345,7 @@ export const createFolder = mutation({
       type: "folder",
       parentId: args.parentId,
       updatedAt: Date.now(),
+      version: 1,
     });
 
     return fileId;
@@ -505,6 +515,7 @@ export const createBinaryFile = mutation({
       storageId: args.storageId,
       parentId: args.parentId,
       updatedAt: Date.now(),
+      version: 1,
     });
     
     return fileId;

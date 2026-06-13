@@ -42,7 +42,6 @@ export const customSetup: Extension = (() => [
       icon.className =
         "flex items-center justify-center size-4 cursor-pointer pt-0.5";
       icon.innerHTML = open ? foldGutterOpenSvg : foldGutterClosedSvg;
-
       return icon;
     },
   }),

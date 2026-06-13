@@ -18,6 +18,7 @@ import { createCreateFolderTool } from './tools/create-folder';
 import { createRenameFileTool } from './tools/rename-file';
 import { createDeleteFilesTool } from './tools/delete-files';
 import { createScrapeUrlsTool } from './tools/scrape-urls';
+import { createValidateCodeTool } from './tools/validate-code';
 import { siliconflowAgentModel } from '@/lib/ai';
 
 interface MessageEvent {
@@ -175,6 +176,7 @@ export const processMessage = inngest.createFunction(
         createRenameFileTool({ internalKey }),
         createDeleteFilesTool({ internalKey }),
         createScrapeUrlsTool(),
+        createValidateCodeTool(),
        ],
     });
 

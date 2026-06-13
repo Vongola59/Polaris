@@ -5,6 +5,7 @@ import { convex } from "@/lib/convex-client";
 
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
+import { validateFileDeletion } from "./path-whitelist";
 
 interface DeleteFilesToolOptions {
   internalKey: string;
@@ -36,7 +37,7 @@ export const createDeleteFilesTool = ({
 
       const { fileIds } = parsed.data;
 
-      // Validate all files exist before running the step
+      // Validate all files exist and check permissions before running the step
       const filesToDelete: { 
         id: string; 
         name: string; 
@@ -51,6 +52,15 @@ export const createDeleteFilesTool = ({
 
         if (!file) {
           return `Error: File with ID "${fileId}" not found. Use listFiles to get valid file IDs.`;
+        }
+
+        const validation = await validateFileDeletion(
+          internalKey,
+          file.name,
+          file.parentId || undefined
+        );
+        if (!validation.valid) {
+          return `Error: ${validation.error}`;
         }
 
         filesToDelete.push({

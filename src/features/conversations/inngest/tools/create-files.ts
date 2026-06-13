@@ -5,6 +5,8 @@ import { convex } from "@/lib/convex-client";
 
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
+import { validateFilePath } from "./path-whitelist";
+import { validateFileContent, formatValidationResult } from "./validate-code";
 
 interface CreateFilesToolOptions {
   projectId: Id<"projects">;
@@ -73,6 +75,29 @@ export const createCreateFilesTool = ({
               }
             } catch {
               return `Error: Invalid parentId "${parentId}". Use listFiles to get valid folder IDs, or use empty string for root level.`;
+            }
+          }
+
+          for (const file of files) {
+            const validation = await validateFilePath(
+              internalKey,
+              file.name,
+              resolvedParentId || undefined
+            );
+            if (!validation.valid) {
+              return `Error: ${validation.error}`;
+            }
+
+            // Validate code syntax before creating
+            const syntaxValidation = validateFileContent(file.name, file.content);
+            if (!syntaxValidation.valid) {
+              const errorMessage = formatValidationResult(file.name, syntaxValidation);
+              return `Validation failed for "${file.name}":\n\n${errorMessage}\n\nPlease fix the errors above and retry with corrected code.`;
+            }
+
+            // Log warnings but still proceed
+            if (syntaxValidation.warnings && syntaxValidation.warnings.length > 0) {
+              console.warn(`Code validation warnings for ${file.name}:`, syntaxValidation.warnings);
             }
           }
 

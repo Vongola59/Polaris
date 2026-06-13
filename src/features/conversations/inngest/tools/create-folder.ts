@@ -5,6 +5,7 @@ import { convex } from "@/lib/convex-client";
 
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
+import { validateFolderPath } from "./path-whitelist";
 
 interface CreateFolderToolOptions {
   projectId: Id<"projects">;
@@ -41,12 +42,14 @@ export const createCreateFolderTool = ({
 
       try {
         return await toolStep?.run("create-folder", async () => {
-          // Validate parentId if provided
+          let resolvedParentId: Id<"files"> | undefined;
+
           if (parentId) {
             try {
+              resolvedParentId = parentId as Id<"files">;
               const parentFolder = await convex.query(api.system.getFileById, {
                 internalKey,
-                fileId: parentId as Id<"files">,
+                fileId: resolvedParentId,
               });
               if (!parentFolder) {
                 return `Error: Parent folder with ID "${parentId}" not found. Use listFiles to get valid folder IDs.`;
@@ -57,6 +60,15 @@ export const createCreateFolderTool = ({
             } catch {
               return `Error: Invalid parentId "${parentId}". Use listFiles to get valid folder IDs, or use empty string for root level.`;
             }
+          }
+
+          const validation = await validateFolderPath(
+            internalKey,
+            name,
+            resolvedParentId || undefined
+          );
+          if (!validation.valid) {
+            return `Error: ${validation.error}`;
           }
 
           const folderId = await convex.mutation(api.system.createFolder, {

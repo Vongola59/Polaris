@@ -5,6 +5,8 @@ import { convex } from "@/lib/convex-client";
 
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
+import { validateFilePath } from "./path-whitelist";
+import { validateFileContent, formatValidationResult } from "./validate-code";
 
 interface UpdateFileToolOptions {
   internalKey: string;
@@ -48,18 +50,47 @@ export const createUpdateFileTool = ({
         return `Error: "${fileId}" is a folder, not a file. You can only update file contents.`;
       }
 
+      const validation = await validateFilePath(
+        internalKey,
+        file.name,
+        file.parentId || undefined
+      );
+      if (!validation.valid) {
+        return `Error: ${validation.error}`;
+      }
+
+      // Validate code syntax before updating
+      const syntaxValidation = validateFileContent(file.name, content);
+      if (!syntaxValidation.valid) {
+        const errorMessage = formatValidationResult(file.name, syntaxValidation);
+        return `Validation failed for "${file.name}":\n\n${errorMessage}\n\nPlease fix the errors above and retry with corrected code.`;
+      }
+
+      // If there are warnings, log them but still proceed
+      if (syntaxValidation.warnings && syntaxValidation.warnings.length > 0) {
+        console.warn(`Code validation warnings for ${file.name}:`, syntaxValidation.warnings);
+      }
+
       try {
         return await toolStep?.run("update-file", async () => {
           await convex.mutation(api.system.updateFile, {
             internalKey,
             fileId: fileId as Id<"files">,
             content,
+            version: file.version,
           });
 
           return `File "${file.name}" updated successfully`;
         })
       } catch (error) {
-        return `Error update file: ${error instanceof Error ? error.message : "Unknown error"}`;
+        const errorMessage = error instanceof Error ? error.message : "Unknown error";
+        
+        // Check for version conflict
+        if (errorMessage.includes("modified by another user")) {
+          return `Error: File "${file.name}" has been modified by another user. Please fetch the latest version and retry.`;
+        }
+        
+        return `Error updating file: ${errorMessage}`;
       }
     }
   });

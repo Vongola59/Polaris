@@ -5,6 +5,7 @@ import { convex } from "@/lib/convex-client";
 
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
+import { validateFilePath, validateFolderPath } from "./path-whitelist";
 
 interface RenameFileToolOptions {
   internalKey: string;
@@ -41,6 +42,13 @@ export const createRenameFileTool = ({
 
       if (!file) {
         return `Error: File with ID "${fileId}" not found. Use listFiles to get valid file IDs.`;
+      }
+
+      const validation = file.type === "file"
+        ? await validateFilePath(internalKey, newName, file.parentId || undefined)
+        : await validateFolderPath(internalKey, newName, file.parentId || undefined);
+      if (!validation.valid) {
+        return `Error: ${validation.error}`;
       }
 
       try {
