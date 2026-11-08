@@ -5,7 +5,7 @@ import { convex } from "@/lib/convex-client";
 
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
-import { validateFileDeletion } from "./path-whitelist";
+import { validateFileDeletion, type ProtectedDirCache } from "./path-whitelist";
 
 interface DeleteFilesToolOptions {
   internalKey: string;
@@ -44,6 +44,9 @@ export const createDeleteFilesTool = ({
         type: string
       }[] = [];
 
+      // 批量删除时多个文件常在同一目录，祖先链相同，整批复用一个缓存
+      const dirCache: ProtectedDirCache = new Map();
+
       for (const fileId of fileIds) {
         const file = await convex.query(api.system.getFileById, {
           internalKey,
@@ -57,7 +60,8 @@ export const createDeleteFilesTool = ({
         const validation = await validateFileDeletion(
           internalKey,
           file.name,
-          file.parentId || undefined
+          file.parentId || undefined,
+          dirCache
         );
         if (!validation.valid) {
           return `Error: ${validation.error}`;

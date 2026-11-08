@@ -5,7 +5,7 @@ import { convex } from "@/lib/convex-client";
 
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
-import { validateFilePath } from "./path-whitelist";
+import { validateFilePath, type ProtectedDirCache } from "./path-whitelist";
 import { validateFileContent, formatValidationResult } from "./validate-code";
 
 interface CreateFilesToolOptions {
@@ -78,11 +78,16 @@ export const createCreateFilesTool = ({
             }
           }
 
+          // 同一批文件的 parentId 相同、祖先链完全相同，
+          // 所以整批复用一个缓存：查询次数从「深度 × 文件数」降到「深度」。
+          const dirCache: ProtectedDirCache = new Map();
+
           for (const file of files) {
             const validation = await validateFilePath(
               internalKey,
               file.name,
-              resolvedParentId || undefined
+              resolvedParentId || undefined,
+              dirCache
             );
             if (!validation.valid) {
               return `Error: ${validation.error}`;
