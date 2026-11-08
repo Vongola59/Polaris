@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
-import { siliconflowChatCompletion } from "@/lib/ai";
+import { bailianChatCompletion } from "@/lib/ai";
 
 import { firecrawl } from "@/lib/firecrawl";
 
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
       .replace("{instruction}", instruction)
       .replace("{documentation}", documentationContext);
 
-    const text = await siliconflowChatCompletion(
+    const text = await bailianChatCompletion(
       `${prompt}\n\nPlease respond with ONLY the edited code as a JSON object with the structure {"editedCode": "your edited code here"}. Do not include any other text.`
     );
 

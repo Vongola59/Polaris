@@ -2,7 +2,7 @@ import { generateText } from "ai";
 import type { LanguageModel } from "ai";
 import { inngest } from "./client";
 import { firecrawl } from "@/lib/firecrawl";
-import { siliconflowAgentModel } from "@/lib/ai";
+import { bailianAgentModel } from "@/lib/ai";
 
 const URL_REGEX = /https?:\/\/[^\s]+/g;
 
@@ -35,7 +35,7 @@ export const demoGenerate = inngest.createFunction(
 
     await step.run("generate-text", async () => {
       return await generateText({
-        model: siliconflowAgentModel as unknown as LanguageModel,
+        model: bailianAgentModel as unknown as LanguageModel,
         prompt: finalPrompt,
         experimental_telemetry: {
           isEnabled: true,

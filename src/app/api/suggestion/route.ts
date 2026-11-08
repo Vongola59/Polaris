@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-import { siliconflowChatCompletion } from "@/lib/ai";
+import { bailianChatCompletion } from "@/lib/ai";
 
 const SUGGESTION_PROMPT = `You are a code suggestion assistant.
 
@@ -71,7 +71,7 @@ export async function POST(request: Request) {
       .replace("{nextLines}", nextLines || "")
       .replace("{lineNumber}", lineNumber.toString());
 
-    const text = await siliconflowChatCompletion(
+    const text = await bailianChatCompletion(
       `${prompt}\n\nPlease respond with ONLY the code suggestion as a JSON object with the structure {"suggestion": "your code here"}. Do not include any other text.`
     );
 

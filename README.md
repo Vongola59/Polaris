@@ -108,7 +108,7 @@ Polaris 内置了强大的 AI 编程助手，基于 Inngest Agent Kit 框架构�
   - 工具调用系统
   - 网络路由
 - **AI 模型**: 
-  - SiliconFlow API（GLM-4.6 模型）
+  - 阿里云百炼（DashScope OpenAI 兼容模式，默认 `qwen-plus`）
   - Anthropic Claude（@ai-sdk/anthropic）
   - Google Gemini（@ai-sdk/google）
   - OpenAI GPT（@ai-sdk/openai）
@@ -184,9 +184,14 @@ POLARIS_CONVEX_INTERNAL_KEY=your_convex_internal_key_here
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_your_publishable_key_here
 CLERK_SECRET_KEY=sk_test_your_secret_key_here
 
-# SiliconFlow AI 配置（默认 AI 提供商）
-# 获取方式：在 https://siliconflow.cn 注册账号后获取
-SILICONFLOW_API_KEY=your_siliconflow_api_key_here
+# 阿里云百炼（DashScope）AI 配置
+# 获取方式：https://bailian.console.aliyun.com/ 开通后创建 API-KEY
+DASHSCOPE_API_KEY=
+
+# 可选：覆盖默认模型（默认 qwen-plus）
+# BAILIAN_MODEL=qwen-plus
+# 可选：覆盖兼容模式 endpoint
+# BAILIAN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 
 # Sentry 监控配置（可选，用于生产环境错误追踪）
 # 获取方式：在 Sentry Dashboard 创建项目后获取

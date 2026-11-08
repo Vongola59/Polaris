@@ -18,7 +18,7 @@ import { createCreateFolderTool } from './tools/create-folder';
 import { createRenameFileTool } from './tools/rename-file';
 import { createDeleteFilesTool } from './tools/delete-files';
 import { createScrapeUrlsTool } from './tools/scrape-urls';
-import { siliconflowAgentModel } from '@/lib/ai';
+import { bailianAgentModel } from '@/lib/ai';
 
 interface MessageEvent {
   messageId: Id<"messages">;
@@ -102,7 +102,7 @@ export const processMessage = inngest.createFunction(
         const titleAgent = createAgent({
           name: "title-generator",
           system: TITLE_GENERATOR_SYSTEM_PROMPT,
-          model: siliconflowAgentModel,
+          model: bailianAgentModel,
         });
 
         const { output } = await titleAgent.run(message, { step });
@@ -165,7 +165,7 @@ export const processMessage = inngest.createFunction(
       name: `polaris-${runId}`,
       description: "An expert AI coding assistant",
       system: systemPrompt,
-      model: siliconflowAgentModel,
+      model: bailianAgentModel,
        tools: [
         createListFilesTool({ internalKey, projectId }),
         createReadFilesTool({ internalKey }),
