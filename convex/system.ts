@@ -201,18 +201,32 @@ export const updateFile = mutation({
       throw new Error("File not found");
     }
 
-    // Check for version conflict
+    // 版本冲突不再抛异常：改成返回结构化结果。
+    // 原因有两个：
+    // ① 调用方（AI 工具）需要拿到"当前版本号"，才能把最新内容回喂给模型重新生成修改；
+    // ② 用异常做流程控制依赖 message 文本匹配，改个文案就失效，
+    //    而且 Convex 对普通 Error 的 message 在生产环境可能被脱敏。
     if (file.version !== args.version) {
-      throw new Error("File has been modified by another user. Please refresh and try again.");
+      return {
+        ok: false as const,
+        conflict: true as const,
+        currentVersion: file.version,
+      };
     }
+
+    const nextVersion = file.version + 1;
 
     await ctx.db.patch(args.fileId, {
       content: args.content,
       updatedAt: Date.now(),
-      version: file.version + 1,
+      version: nextVersion,
     });
 
-    return args.fileId;
+    return {
+      ok: true as const,
+      conflict: false as const,
+      currentVersion: nextVersion,
+    };
   },
 });
 
