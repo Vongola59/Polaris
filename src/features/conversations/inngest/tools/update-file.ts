@@ -129,10 +129,6 @@ export const createUpdateFileTool = ({
         return `Validation failed for "${file.name}":\n\n${errorMessage}\n\nPlease fix the errors above and retry with corrected code.`;
       }
 
-      if (syntaxValidation.warnings && syntaxValidation.warnings.length > 0) {
-        console.warn(`Code validation warnings for ${file.name}:`, syntaxValidation.warnings);
-      }
-
       try {
         // step id 必须在本轮运行内唯一（用递增序号，不用冲突次数）。
         // 否则一旦出现「冲突 → 成功 → 再冲突」，id 会回到 update-file-0，

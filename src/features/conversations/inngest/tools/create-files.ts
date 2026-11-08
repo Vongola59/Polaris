@@ -99,11 +99,6 @@ export const createCreateFilesTool = ({
               const errorMessage = formatValidationResult(file.name, syntaxValidation);
               return `Validation failed for "${file.name}":\n\n${errorMessage}\n\nPlease fix the errors above and retry with corrected code.`;
             }
-
-            // Log warnings but still proceed
-            if (syntaxValidation.warnings && syntaxValidation.warnings.length > 0) {
-              console.warn(`Code validation warnings for ${file.name}:`, syntaxValidation.warnings);
-            }
           }
 
           const results = await convex.mutation(api.system.createFiles, {

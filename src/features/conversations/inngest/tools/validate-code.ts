@@ -1,138 +1,101 @@
-import { z } from "zod";
-import { createTool } from "@inngest/agent-kit";
-import { convex } from "@/lib/convex-client";
-import { api } from "../../../../../convex/_generated/api";
-import { Id } from "../../../../../convex/_generated/dataModel";
+import ts from "typescript";
 
-interface ValidationResult {
+/**
+ * 写入前的语法门禁。
+ *
+ * 职责边界（很重要，别扩大）：
+ *   ✅ 只做**语法**校验 —— 这段代码能不能被解析
+ *   ❌ 不做**类型**检查 —— 那需要整个项目的类型信息（tsc Program + 全部 .d.ts），
+ *      单文件、每次写入都跑一次，成本几百毫秒起步，而且此时依赖的文件可能还没生成
+ *
+ * 为什么必须留这道门禁：
+ *   LLM 的输出会被 max_tokens 截断，或者生成到一半失败。
+ *   如果不校验就落库，坏文件会一路传到 WebContainer，表现为"预览启动失败"，
+ *   用户根本不知道是哪个文件的哪一行。有了门禁，错误直接回给模型让它自己修。
+ *
+ * 为什么用 typescript 而不是正则/new Function：
+ *   旧实现用「剥类型注解 + new Function」+「括号计数」，会误杀正确代码：
+ *     - `const x = flag ? 1 : 2`  被剥成 `const x = flag ? 1 2` → 报语法错
+ *     - `const re = /[{]/`        花括号被计入括号配对 → 报不配对
+ *   误杀比漏检更糟：AI 会去修一个不存在的问题。
+ *   ts.transpileModule 是真正的 TS 解析器，只报语法诊断（DiagnosticCategory.Error），
+ *   不会碰类型错误，正好符合这里的需求。
+ */
+
+export interface ValidationResult {
   valid: boolean;
   errors?: string[];
-  warnings?: string[];
 }
 
-// TypeScript/JavaScript syntax validation using acorn
-export const validateJSSyntax = (code: string): ValidationResult => {
-  // Basic JavaScript syntax check using Function constructor
-  try {
-    new Function(code);
-    return { valid: true };
-  } catch (error) {
-    return {
-      valid: false,
-      errors: [error instanceof Error ? error.message : "Invalid JS syntax"],
-    };
+/** 只回传前几条错误，避免一次报上百行把上下文刷爆 */
+const MAX_DIAGNOSTICS = 5;
+
+const formatDiagnostic = (diagnostic: ts.Diagnostic): string => {
+  const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+
+  if (diagnostic.file && diagnostic.start !== undefined) {
+    const { line, character } = diagnostic.file.getLineAndCharacterOfPosition(
+      diagnostic.start
+    );
+    return `Line ${line + 1}, Col ${character + 1}: ${message}`;
   }
+
+  return message;
 };
 
-// JSON validation
-export const validateJSON = (code: string): ValidationResult => {
+/**
+ * 用 TypeScript 自己的解析器做语法校验。
+ *
+ * transpileModule 只做"解析 + 擦除类型 + 输出 JS"，因此它的 diagnostics
+ * 只包含**语法**问题，不会报 `Type 'number' is not assignable to 'string'` 这类类型错——
+ * 这正是我们要的：类型检查留给 CI 的 `tsc --noEmit`。
+ */
+const validateWithTypeScript = (
+  fileName: string,
+  code: string
+): ValidationResult => {
+  const result = ts.transpileModule(code, {
+    fileName,
+    reportDiagnostics: true,
+    compilerOptions: {
+      jsx: ts.JsxEmit.Preserve,
+      target: ts.ScriptTarget.ESNext,
+      module: ts.ModuleKind.ESNext,
+      allowJs: true,
+    },
+  });
+
+  const errors = (result.diagnostics ?? [])
+    .filter((d) => d.category === ts.DiagnosticCategory.Error)
+    .slice(0, MAX_DIAGNOSTICS)
+    .map(formatDiagnostic);
+
+  return errors.length > 0 ? { valid: false, errors } : { valid: true };
+};
+
+const validateJSON = (code: string): ValidationResult => {
   try {
     JSON.parse(code);
     return { valid: true };
   } catch (error) {
-    if (error instanceof SyntaxError) {
-      return {
-        valid: false,
-        errors: [error.message],
-      };
-    }
     return {
       valid: false,
-      errors: ["Invalid JSON format"],
+      errors: [error instanceof Error ? error.message : "Invalid JSON"],
     };
   }
 };
 
-// TypeScript type checking (basic validation)
-export const validateTypeScript = (code: string): ValidationResult => {
-  const errors: string[] = [];
-  const warnings: string[] = [];
-
-  // Check for common TypeScript issues
-  const lines = code.split("\n");
-
-  lines.forEach((line, index) => {
-    const lineNum = index + 1;
-
-    // Check for unused interfaces
-    if (line.includes("interface ") && !line.includes("export")) {
-      warnings.push(`Line ${lineNum}: Non-exported interface detected - consider exporting or using 'type' instead`);
-    }
-
-    // Check for any type
-    if (line.includes(": any") || line.includes(":any")) {
-      warnings.push(`Line ${lineNum}: Avoid using 'any' type - use specific types instead`);
-    }
-
-    // Check for unsafe equality
-    if (line.includes("==") && !line.includes("===") && !line.includes("!==") && !line.includes("!=")) {
-      warnings.push(`Line ${lineNum}: Use '===' instead of '==' for strict equality`);
-    }
-
-    // Check for console.log in production code (optional warning)
-    if (line.includes("console.log") || line.includes("console.warn") || line.includes("console.error")) {
-      warnings.push(`Line ${lineNum}: Console statement detected - remove for production code`);
-    }
-
-    // Check for TODO/FIXME without proper handling
-    if (line.includes("TODO") || line.includes("FIXME")) {
-      warnings.push(`Line ${lineNum}: TODO/FIXME comment detected - ensure this is tracked`);
-    }
-
-    // Check for empty catch blocks
-    if (line.includes("catch") && lines[index + 1]?.trim() === "}") {
-      warnings.push(`Line ${lineNum}: Empty catch block - add error handling logic`);
-    }
-
-    // Check for commented out code
-    if (line.trim().startsWith("//") && (line.includes("code") || line.includes("function") || line.includes("const") || line.includes("let"))) {
-      warnings.push(`Line ${lineNum}: Commented out code detected - remove if not needed`);
-    }
-  });
-
-  // Check for mismatched brackets (basic check)
-  const openBrackets = (code.match(/[{[(]/g) || []).length;
-  const closeBrackets = (code.match(/[}\])]/g) || []).length;
-  if (openBrackets !== closeBrackets) {
-    errors.push(`Mismatched brackets: ${openBrackets} opening vs ${closeBrackets} closing`);
-  }
-
-  // Check for missing exports in TypeScript files (warning for files with components)
-  if (code.includes("function ") && !code.includes("export")) {
-    warnings.push("File contains non-exported functions - consider exporting for reusability");
-  }
-
-  // Basic TypeScript syntax check using Function constructor
-  // Note: This won't catch TypeScript-specific errors, just basic JS syntax
-  try {
-    // Strip TypeScript-specific syntax for basic JS parsing
-    const jsCode = code
-      .replace(/:\s*\w+/g, "") // Remove type annotations
-      .replace(/interface\s+\w+\s*{[^}]*}/g, "") // Remove interface declarations
-      .replace(/type\s+\w+\s*=[^;]+;/g, ""); // Remove type declarations
-
-    new Function(jsCode);
-  } catch (error) {
-    // Only report syntax errors that are real JS errors
-    const errorMsg = error instanceof Error ? error.message : "Unknown syntax error";
-    if (!errorMsg.includes("Unexpected token ':'")) {
-      errors.push(`Syntax error: ${errorMsg}`);
-    }
-  }
-
-  return {
-    valid: errors.length === 0,
-    errors: errors.length > 0 ? errors : undefined,
-    warnings: warnings.length > 0 ? warnings : undefined,
-  };
-};
-
-// Validate file content based on extension
+/**
+ * 按扩展名分发。未列出的类型（.css/.md/.svg/图片等）直接放行——
+ * 它们不是 JS 生态的语法，没有"解析"这回事。
+ */
 export const validateFileContent = (
   fileName: string,
   content: string
 ): ValidationResult => {
-  const ext = fileName.includes(".") ? fileName.split(".").pop()?.toLowerCase() : "";
+  const ext = fileName.includes(".")
+    ? fileName.split(".").pop()?.toLowerCase()
+    : "";
 
   switch (ext) {
     case "json":
@@ -140,113 +103,30 @@ export const validateFileContent = (
 
     case "ts":
     case "tsx":
-      return validateTypeScript(content);
-
     case "js":
     case "jsx":
     case "mjs":
-      return validateJSSyntax(content);
-
-    case "md":
-    case "html":
-    case "css":
-    case "scss":
-    case "svg":
-    case "txt":
-      // These formats don't need validation
-      return { valid: true };
+    case "cjs":
+      return validateWithTypeScript(fileName, content);
 
     default:
-      return {
-        valid: true,
-        warnings: [`Unknown file extension: .${ext}`],
-      };
+      return { valid: true };
   }
 };
 
-// Format validation errors into readable message
+/** 把校验结果拼成给模型看的文本 */
 export const formatValidationResult = (
   fileName: string,
   result: ValidationResult
 ): string => {
   if (result.valid) {
-    if (result.warnings && result.warnings.length > 0) {
-      return `${fileName} passed validation with warnings:\n${result.warnings.join("\n")}`;
-    }
-    return `${fileName} passed validation successfully`;
+    return `${fileName} passed syntax validation`;
   }
 
-  const errors = result.errors || [];
-  const warnings = result.warnings || [];
+  const errors = result.errors ?? ["Unknown syntax error"];
 
-  let message = `${fileName} has validation errors:\n${errors.join("\n")}`;
-
-  if (warnings.length > 0) {
-    message += `\n\nAdditional warnings:\n${warnings.join("\n")}`;
-  }
-
-  return message;
-};
-
-// Create the validate-code tool for AI agent
-export const createValidateCodeTool = () => {
-  return createTool({
-    name: "validateCode",
-    description:
-      "Validate the syntax and basic correctness of code files. Use this to check TypeScript, JavaScript, JSON files before finalizing changes.",
-    parameters: z.object({
-      files: z.array(
-        z.object({
-          fileId: z.string().describe("The ID of the file to validate"),
-        })
-      ).describe("Array of file IDs to validate"),
-    }),
-    handler: async (params) => {
-      const { files } = params;
-
-      if (!files || files.length === 0) {
-        return "No files provided for validation";
-      }
-
-      const results: string[] = [];
-
-      for (const file of files) {
-        try {
-          const fileData = await convex.query(api.system.getFileById, {
-            internalKey: process.env.POLARIS_CONVEX_INTERNAL_KEY!,
-            fileId: file.fileId as Id<"files">,
-          });
-
-          if (!fileData) {
-            results.push(`[ERROR] File ${file.fileId} not found`);
-            continue;
-          }
-
-          if (fileData.type === "folder") {
-            results.push(`[SKIP] ${fileData.name} is a folder`);
-            continue;
-          }
-
-          if (!fileData.content) {
-            results.push(`[SKIP] ${fileData.name} has no content to validate`);
-            continue;
-          }
-
-          const validationResult = validateFileContent(
-            fileData.name,
-            fileData.content
-          );
-          const message = formatValidationResult(fileData.name, validationResult);
-          results.push(message);
-        } catch (error) {
-          results.push(
-            `[ERROR] Failed to validate ${file.fileId}: ${error instanceof Error ? error.message : "Unknown error"
-            }`
-          );
-        }
-      }
-
-      return results.join("\n\n");
-    },
-  });
+  return [
+    `${fileName} has syntax errors:`,
+    ...errors.map((e) => `- ${e}`),
+  ].join("\n");
 };
