@@ -30,6 +30,12 @@ interface MessageEvent {
 export const processMessage = inngest.createFunction(
   {
     id: "process-message",
+    // 全局并发上限：真正的瓶颈不是我们的代码，是外部 LLM 的 RPM/TPM 配额。
+    // 不设上限的话，N 个用户同时发消息就会有 N 个 Agent 同时打模型 API，
+    // 结果是自己把自己打成 429，所有请求一起失败。
+    // 这里用全局限制而不是按 projectId 限 1 —— 按项目限流会让新消息「排队等待」，
+    // 和下面 cancelOn「取消旧消息」的语义冲突。
+    concurrency: { limit: 10 },
     cancelOn: [
       {
         event: "message/cancel",

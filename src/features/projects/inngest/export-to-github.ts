@@ -62,6 +62,9 @@ function formatGitHubError(error: unknown): string {
 export const exportToGithub = inngest.createFunction(
   {
     id: "export-to-github",
+    // 导出会逐个文件提交到一个仓库，GitHub 对写操作有更严的限流，
+    // 并发太高容易触发 secondary rate limit。限 3 个。
+    concurrency: { limit: 3 },
     cancelOn: [
       {
         event: "github/export.cancel",

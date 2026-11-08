@@ -20,6 +20,10 @@ interface ImportGithubRepoEvent {
 export const importGithubRepo = inngest.createFunction(
   {
     id: "import-github-repo",
+    // 导入要逐个拉 blob、写 Convex，单个任务就很重。
+    // 限 3 个并发，既不至于把 GitHub API 打成 secondary rate limit（403/429），
+    // 也不会让用户排太久。
+    concurrency: { limit: 3 },
     onFailure: async ({ event, step }) => {
       const internalKey = process.env.POLARIS_CONVEX_INTERNAL_KEY;
       if (!internalKey) return;
