@@ -26,6 +26,18 @@ export const getConversationById = query({
   },
 });
 
+export const getProjectById = query({
+  args: {
+    internalKey: v.string(),
+    projectId: v.id("projects"),
+  },
+  handler: async (ctx, args) => {
+    validateInternalKey(args.internalKey);
+
+    return await ctx.db.get("projects", args.projectId);
+  },
+});
+
 export const createMessage = mutation({
   args: {
     internalKey: v.string(),
@@ -79,6 +91,17 @@ export const updateMessageContent = mutation({
   handler: async (ctx, args) => {
     validateInternalKey(args.internalKey);
 
+    const message = await ctx.db.get("messages", args.messageId);
+
+    if (!message) {
+      return;
+    }
+
+    // 用户已经取消的请求，服务端晚到的写入不能把它“复活”
+    if (message.status === "cancelled" && args.status !== "cancelled") {
+      return;
+    }
+
     await ctx.db.patch(args.messageId, {
       content: args.content,
       status: args.status ?? ("completed" as const),
@@ -102,6 +125,36 @@ export const updateMessageStatus = mutation({
     await ctx.db.patch(args.messageId, {
       status: args.status,
     });
+  },
+});
+
+export const cancelProcessingMessages = mutation({
+  args: {
+    internalKey: v.string(),
+    projectId: v.id("projects"),
+    conversationId: v.optional(v.id("conversations")),
+  },
+  handler: async (ctx, args) => {
+    validateInternalKey(args.internalKey);
+
+    const processing = await ctx.db
+      .query("messages")
+      .withIndex("by_project_status", (q) =>
+        q.eq("projectId", args.projectId).eq("status", "processing")
+      )
+      .collect();
+
+    const targets = args.conversationId
+      ? processing.filter(
+          (message) => message.conversationId === args.conversationId
+        )
+      : processing;
+
+    for (const message of targets) {
+      await ctx.db.patch(message._id, { status: "cancelled" });
+    }
+
+    return targets.length;
   },
 });
 
@@ -215,15 +268,17 @@ export const updateFile = mutation({
     // ① 调用方（AI 工具）需要拿到"当前版本号"，才能把最新内容回喂给模型重新生成修改；
     // ② 用异常做流程控制依赖 message 文本匹配，改个文案就失效，
     //    而且 Convex 对普通 Error 的 message 在生产环境可能被脱敏。
-    if (file.version !== args.version) {
+    const currentVersion = file.version ?? 1;
+
+    if (currentVersion !== args.version) {
       return {
         ok: false as const,
         conflict: true as const,
-        currentVersion: file.version,
+        currentVersion,
       };
     }
 
-    const nextVersion = file.version + 1;
+    const nextVersion = currentVersion + 1;
 
     await ctx.db.patch(args.fileId, {
       content: args.content,
@@ -570,5 +625,30 @@ export const createProjectWithConversation = mutation({
     });
 
     return { projectId, conversationId };
+  },
+});
+
+/**
+ * 一次性迁移：把早期没有 version 字段的 files 补成 1。
+ * 运行：npx convex run system:backfillFileVersions '{"internalKey":"..."}'
+ */
+export const backfillFileVersions = mutation({
+  args: {
+    internalKey: v.string(),
+  },
+  handler: async (ctx, args) => {
+    validateInternalKey(args.internalKey);
+
+    const files = await ctx.db.query("files").collect();
+    let patched = 0;
+
+    for (const file of files) {
+      if (file.version === undefined) {
+        await ctx.db.patch(file._id, { version: 1 });
+        patched += 1;
+      }
+    }
+
+    return { patched, total: files.length };
   },
 });

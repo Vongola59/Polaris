@@ -111,7 +111,7 @@ export const createUpdateFileTool = ({
           internalKey,
           projectId,
           fileId: fileId as Id<"files">,
-          baseVersion: file.version,
+          baseVersion: file.version ?? 1,
           beforeContent: file.content ?? "",
           afterContent: content,
         });
@@ -132,7 +132,7 @@ export const createUpdateFileTool = ({
           return [
             `CONFLICT: "${file.name}" changed while you were editing. Your edit was NOT applied.`,
             ``,
-            `Latest version: ${latest.version}`,
+            `Latest version: ${latest.version ?? 1}`,
             `Latest content:`,
             "```",
             truncateForContext(latest.content ?? ""),

@@ -387,7 +387,9 @@ export const updateFile = mutation({
     }
 
     // Check for version conflict
-    if (file.version !== args.version) {
+    const currentVersion = file.version ?? 1;
+
+    if (currentVersion !== args.version) {
       throw new Error("File has been modified by another user. Please refresh and try again.");
     }
 
@@ -396,7 +398,7 @@ export const updateFile = mutation({
     await ctx.db.patch("files", args.id, {
       content: args.content,
       updatedAt: now,
-      version: file.version + 1,
+      version: currentVersion + 1,
     });
 
     await ctx.db.patch("projects", file.projectId, {

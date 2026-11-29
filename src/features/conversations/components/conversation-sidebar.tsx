@@ -49,6 +49,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
   const [selectedConversationId, setSelectedConversationId] =
     useState<Id<"conversations"> | null>(null);
   const [pastConversationsOpen, setPastConversationsOpen] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -97,6 +98,37 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     },
     [stream]
   );
+
+  const handleStop = useCallback(async () => {
+    if (isCancelling) return;
+
+    setIsCancelling(true);
+
+    // 先断本地流，再通知服务端：即使服务端进程已经不在了，
+    // cancel 接口也能把 Convex 里卡住的 processing 标成 cancelled。
+    stream.stop();
+
+    try {
+      const response = await fetch("/api/chat/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId,
+          conversationId: activeConversationId ?? undefined,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("cancel failed");
+      }
+
+      toast.success("已停止生成");
+    } catch {
+      toast.error("停止失败，请重试");
+    } finally {
+      setIsCancelling(false);
+    }
+  }, [activeConversationId, isCancelling, projectId, stream]);
 
   const handleSubmit = useCallback(async () => {
     const message = input.trim();
@@ -191,11 +223,20 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
               .map((message) => {
                 if (message.status === "cancelled") {
                   return (
-                    <div
-                      key={message._id}
-                      className="text-sm italic text-muted-foreground"
-                    >
-                      请求已取消
+                    <div key={message._id} className="space-y-1">
+                      {message.content ? (
+                        <ChatMessage
+                          role={message.role}
+                          content={message.content}
+                        />
+                      ) : (
+                        <div className="text-sm italic text-muted-foreground">
+                          请求已取消
+                        </div>
+                      )}
+                      <div className="pl-8 text-[11px] text-muted-foreground">
+                        已停止
+                      </div>
                     </div>
                   );
                 }
@@ -264,13 +305,18 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
               className="max-h-40 min-h-12 flex-1 resize-none bg-transparent px-1 py-1 text-sm outline-none disabled:opacity-60"
             />
 
-            {stream.isStreaming ? (
+            {isProcessing ? (
               <button
-                onClick={stream.stop}
-                className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background hover:bg-accent"
+                onClick={() => void handleStop()}
+                disabled={isCancelling}
+                className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background hover:bg-accent disabled:opacity-50"
                 title="停止生成"
               >
-                <SquareIcon className="size-3.5" />
+                {isCancelling ? (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                ) : (
+                  <SquareIcon className="size-3.5" />
+                )}
               </button>
             ) : (
               <button

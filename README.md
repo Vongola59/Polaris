@@ -113,6 +113,26 @@ src/
 convex/                                # schema、projects/files/conversations/system/pending_changes
 ```
 
+## 排障
+
+- **`Could not find public function for 'pending_changes:...'`**
+  `convex codegen` 只生成类型 / 推 schema；函数要用 `npx convex dev --once` 部署。
+- **消息一直停在 Thinking**
+  点输入框右侧的停止按钮（`POST /api/chat/cancel`）；发送新消息也会自动取消同一会话里旧的 processing 消息。
+- **`convex dev` 报 `missing required field version`**
+  旧数据没有 `version` 字段，先跑一次：
+  `npx convex run system:backfillFileVersions '{"internalKey":"..."}'`
+
+## 排障
+
+- **`Could not find public function for 'pending_changes:...'`**
+  `convex codegen` 只生成类型 / 推 schema；函数要用 `npx convex dev --once` 部署。
+- **消息一直停在 Thinking**
+  点输入框右侧的停止按钮（`POST /api/chat/cancel`）；发送新消息也会自动取消同一会话里旧的 processing 消息。
+- **`convex dev` 报 `missing required field version`**
+  旧数据没有 `version` 字段，先跑一次：
+  `npx convex run system:backfillFileVersions '{"internalKey":"..."}'`
+
 ## 设计取舍
 
 - **为什么不用 Inngest**：一条对话不需要持久化工作流；Route Handler + `streamText` 少一个进程、少一层 step 语义，流式输出也更直接。

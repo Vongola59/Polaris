@@ -9,6 +9,7 @@ import {
 } from "@/features/conversations/prompt";
 import { DEFAULT_CONVERSATION_TITLE } from "@/features/conversations/constants";
 import { createProjectTools } from "@/features/conversations/tools";
+import { activeStreams } from "@/features/conversations/server/active-streams";
 import { getBailianModel } from "@/lib/ai";
 import { convex } from "@/lib/convex-client";
 
@@ -23,6 +24,16 @@ const requestSchema = z.object({
   projectId: z.string(),
   message: z.string().min(1),
 });
+
+const TOOL_PROGRESS_LABELS: Record<string, string> = {
+  listFiles: "查看文件结构",
+  readFiles: "读取文件",
+  createFiles: "创建文件",
+  createFolder: "创建文件夹",
+  updateFile: "修改文件",
+  renameFile: "重命名文件",
+  deleteFiles: "删除文件",
+};
 
 type StreamEvent =
   | { type: "text"; delta: string }
@@ -87,23 +98,22 @@ export async function POST(request: Request) {
       );
     }
 
-    // 同一会话里上一次没跑完的占位消息先作废，避免 UI 一直转圈
-    const processingMessages = await convex.query(
-      api.system.getProcessingMessages,
-      { internalKey, projectId: projectId as Id<"projects"> }
-    );
+    // 内部 key 会绕过 Convex 的 auth，这里必须自己校验项目归属
+    const project = await convex.query(api.system.getProjectById, {
+      internalKey,
+      projectId: projectId as Id<"projects">,
+    });
 
-    await Promise.all(
-      processingMessages
-        .filter((item) => item.conversationId === conversationId)
-        .map((item) =>
-          convex.mutation(api.system.updateMessageStatus, {
-            internalKey,
-            messageId: item._id,
-            status: "cancelled",
-          })
-        )
-    );
+    if (!project || project.ownerId !== userId) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    // 同一会话里上一次没跑完的占位消息先作废，避免 UI 一直转圈
+    await convex.mutation(api.system.cancelProcessingMessages, {
+      internalKey,
+      projectId: projectId as Id<"projects">,
+      conversationId: conversationId as Id<"conversations">,
+    });
 
     await convex.mutation(api.system.createMessage, {
       internalKey,
@@ -175,11 +185,15 @@ export async function POST(request: Request) {
       projectId: projectId as Id<"projects">,
     });
 
-    // 客户端断开或跑满 120s 都中止，避免一次请求无限占用模型配额。
-    // maxDuration 只在 Vercel 生效，自托管时靠这个 timeout 兜底。
+    // 客户端断开、跑满 120s、或用户点「停止」都会中止。
+    // maxDuration 只在 Vercel 生效，自托管时靠 timeout + 取消接口兜底。
+    const streamController = new AbortController();
+    activeStreams.set(assistantMessageId, streamController);
+
     const abortSignal = AbortSignal.any([
       request.signal,
       AbortSignal.timeout(120_000),
+      streamController.signal,
     ]);
 
     const result = streamText({
@@ -247,6 +261,15 @@ export async function POST(request: Request) {
                   name: part.toolName,
                   status: "start",
                 });
+
+                // 模型只调工具、还没写正文时，把进度落库：
+                // 页面刷新后至少能看到“正在创建文件”，而不是永久 Thinking
+                if (!text.trim()) {
+                  await persist(
+                    `_正在${TOOL_PROGRESS_LABELS[part.toolName] ?? "处理"}…_`,
+                    "processing"
+                  );
+                }
                 break;
               }
               case "tool-result": {
@@ -256,6 +279,13 @@ export async function POST(request: Request) {
                   name: part.toolName,
                   status: "done",
                 });
+
+                if (!text.trim()) {
+                  await persist(
+                    `_已完成${TOOL_PROGRESS_LABELS[part.toolName] ?? "工具调用"}，继续处理…_`,
+                    "processing"
+                  );
+                }
                 break;
               }
               case "tool-error": {
@@ -315,6 +345,7 @@ export async function POST(request: Request) {
             send({ type: "done", messageId: assistantMessageId });
           }
         } finally {
+          activeStreams.delete(assistantMessageId);
           controller.close();
         }
       },

@@ -14,6 +14,7 @@ import { useProjects } from "@/features/projects/hooks/use-projects";
 
 import { FileExplorer } from "./file-explorer";
 import { PendingChangesBar } from "./pending-changes-bar";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { Id } from "../../../../convex/_generated/dataModel";
 
 const MIN_SIDEBAR_WIDTH = 200;
@@ -99,7 +100,9 @@ export const ProjectIdView = ({
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr]">
-      <PendingChangesBar projectId={projectId} />
+      <ErrorBoundary fallback={null}>
+        <PendingChangesBar projectId={projectId} />
+      </ErrorBoundary>
 
       <div className="min-h-0">
         <Allotment defaultSizes={[DEFAULT_SIDEBAR_WIDTH, DEFAULT_MAIN_SIZE]}>

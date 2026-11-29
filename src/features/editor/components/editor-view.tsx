@@ -55,7 +55,7 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
     setConflictError(null);
 
     updateFile(
-      { id: fileId, content, version: activeFile.version }
+      { id: fileId, content, version: activeFile.version ?? 1 }
     ).catch((error) => {
       const errorMessage = error instanceof Error ? error.message : "Unknown error";
       

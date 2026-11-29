@@ -41,7 +41,9 @@ export default defineSchema({
     content: v.optional(v.string()), // Text files only
     storageId: v.optional(v.id("_storage")), // Binary files only
     updatedAt: v.number(),
-    version: v.number(), // Version number for conflict detection
+    // 早期数据里可能没有这个字段；读取时统一按 1 处理，
+    // system.backfillFileVersions 会把它补齐。
+    version: v.optional(v.number()),
   })
     .index("by_project", ["projectId"])
     .index("by_parent", ["parentId"])

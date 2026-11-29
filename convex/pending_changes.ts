@@ -43,11 +43,13 @@ export const upsert = mutation({
     }
 
     // 提案基于的版本必须还是最新版本，否则先把最新内容交给模型重写
-    if (file.version !== args.baseVersion) {
+    const currentVersion = file.version ?? 1;
+
+    if (currentVersion !== args.baseVersion) {
       return {
         ok: false as const,
         conflict: true as const,
-        currentVersion: file.version,
+        currentVersion,
       };
     }
 
@@ -181,15 +183,17 @@ export const accept = mutation({
       throw new Error("Unauthorized to access this project");
     }
 
-    if (file.version !== change.baseVersion) {
+    const currentVersion = file.version ?? 1;
+
+    if (currentVersion !== change.baseVersion) {
       return {
         ok: false as const,
         conflict: true as const,
-        currentVersion: file.version,
+        currentVersion,
       };
     }
 
-    const nextVersion = file.version + 1;
+    const nextVersion = currentVersion + 1;
     const now = Date.now();
 
     await ctx.db.patch("files", file._id, {
