@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { Button } from "@/components/ui/button";
+
 import {
   useConversation,
   useConversations,
@@ -213,20 +215,24 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
             {activeConversation?.title ?? "New conversation"}
           </div>
           <div className="flex items-center gap-1 px-1">
-            <button
-              className="flex size-8 items-center justify-center"
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
               onClick={() => setPastConversationsOpen(true)}
               title="历史对话"
             >
               <HistoryIcon className="size-3.5" />
-            </button>
-            <button
-              className="flex size-8 items-center justify-center"
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
               onClick={() => void handleCreateConversation()}
               title="新建对话"
             >
               <PlusIcon className="size-3.5" />
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -315,7 +321,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
         </div>
 
         <div className="border-t p-3">
-          <div className="flex items-end gap-2 rounded-lg border bg-background p-2">
+          <div className="flex items-end gap-2 rounded-lg border bg-background p-2 transition-shadow focus-within:ring-1 focus-within:ring-ring">
             <textarea
               value={input}
               onChange={(event) => setInput(event.target.value)}
@@ -332,10 +338,12 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
             />
 
             {isProcessing ? (
-              <button
+              <Button
+                type="button"
+                variant="toolbar"
+                size="icon-sm"
                 onClick={() => void handleStop()}
                 disabled={isCancelling}
-                className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background hover:bg-accent disabled:opacity-50"
                 title="停止生成"
               >
                 {isCancelling ? (
@@ -343,16 +351,18 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
                 ) : (
                   <SquareIcon className="size-3.5" />
                 )}
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button
+                type="button"
+                variant="primary"
+                size="icon-sm"
                 onClick={() => void handleSubmit()}
                 disabled={!input.trim()}
-                className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground disabled:opacity-40"
                 title="发送"
               >
                 <ArrowUpIcon className="size-4" />
-              </button>
+              </Button>
             )}
           </div>
 

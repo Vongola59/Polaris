@@ -34,7 +34,7 @@ export const PendingChangesBar = ({
 
         <Button
           size="sm"
-          variant="outline"
+          variant="subtle"
           className="h-6 shrink-0 px-2 text-[11px]"
           onClick={() => setOpen(true)}
         >

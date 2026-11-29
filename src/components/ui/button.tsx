@@ -5,21 +5,30 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex justify-center items-center cursor-pointer hover:opacity-90 outline-none border-3 border-border shadow-raised bg-linear-to-tl disabled:opacity-50 disabled:pointer-events-none font-medium active:shadow-inset transition-all duration-250 ease-out active:scale-97",
+  // 基础只保留布局与交互，3D 视觉全部下放到 variant：
+  // 首页用 default/outline/secondary 的 3D，编辑页用 toolbar/subtle/primary 的扁平。
+  "inline-flex justify-center items-center cursor-pointer outline-none font-medium transition-all duration-200 ease-out disabled:opacity-50 disabled:pointer-events-none",
   {
     variants: {
       variant: {
-        default: "text-primary from-primary/5 to-primary/25",
+        default:
+          "border-3 border-border shadow-raised bg-linear-to-tl text-primary from-primary/5 to-primary/25 hover:opacity-90 active:shadow-inset active:scale-97",
         destructive:
-          "text-destructive from-destructive/5 to-destructive/25",
+          "border-3 border-border shadow-raised bg-linear-to-tl text-destructive from-destructive/5 to-destructive/25 hover:opacity-90 active:shadow-inset active:scale-97",
         outline:
-          "from-muted/5 to-muted/25",
+          "border-3 border-border shadow-raised bg-linear-to-tl from-muted/5 to-muted/25 hover:opacity-90 active:shadow-inset active:scale-97",
         secondary:
-          "text-secondary-foreground from-secondary/5 to-secondary/25",
-        ghost:
-          "hover:bg-accent hover:text-accent-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
+          "border-3 border-border shadow-raised bg-linear-to-tl text-secondary-foreground from-secondary/5 to-secondary/25 hover:opacity-90 active:shadow-inset active:scale-97",
         highlight: "bg-transparent hover:bg-accent-foreground/5",
+        ghost: "hover:bg-accent hover:text-accent-foreground",
+        link: "text-primary underline-offset-4 hover:underline",
+        // 编辑页（工具层）用的扁平变体
+        toolbar:
+          "border border-border bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground",
+        subtle:
+          "border border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
+        primary:
+          "border border-primary/30 bg-primary text-primary-foreground hover:bg-primary/90",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",

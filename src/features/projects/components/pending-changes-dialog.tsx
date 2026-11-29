@@ -175,7 +175,7 @@ export const PendingChangesDialog = ({
                 <div className="flex shrink-0 items-center gap-2">
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="subtle"
                     onClick={() => void handleReject()}
                     disabled={busy}
                   >
@@ -184,6 +184,7 @@ export const PendingChangesDialog = ({
                   </Button>
                   <Button
                     size="sm"
+                    variant="primary"
                     onClick={() => void handleAccept()}
                     disabled={busy}
                   >
