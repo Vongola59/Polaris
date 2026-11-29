@@ -13,7 +13,6 @@ export const useEditor = (projectId: Id<"projects">) => {
   // actions 在 store 创建时就是稳定引用，单独 select 不会因为 tabs 变化而重渲染
   const openFileAction = useEditorStore((state) => state.openFile);
   const closeTabAction = useEditorStore((state) => state.closeTab);
-  const closeAllTabsAction = useEditorStore((state) => state.closeAllTabs);
   const setActiveTabAction = useEditorStore((state) => state.setActiveTab);
 
   const openFile = useCallback(
@@ -30,10 +29,6 @@ export const useEditor = (projectId: Id<"projects">) => {
     [closeTabAction, projectId]
   );
 
-  const closeAllTabs = useCallback(() => {
-    closeAllTabsAction(projectId);
-  }, [closeAllTabsAction, projectId]);
-
   const setActiveTab = useCallback(
     (fileId: Id<"files">) => {
       setActiveTabAction(projectId, fileId);
@@ -47,7 +42,6 @@ export const useEditor = (projectId: Id<"projects">) => {
     previewTabId: tabState.previewTabId,
     openFile,
     closeTab,
-    closeAllTabs,
     setActiveTab,
   };
 };

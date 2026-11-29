@@ -25,7 +25,6 @@ interface EditorStore {
     options: { pinned: boolean }
   ) => void;
   closeTab: (projectId: Id<"projects">, fileId: Id<"files">) => void;
-  closeAllTabs: (projectId: Id<"projects">) => void;
   setActiveTab: (projectId: Id<"projects">, fileId: Id<"files">) => void;
   pruneProjectTabs: (
     projectId: Id<"projects">,
@@ -116,16 +115,6 @@ const editorStoreCreator: StateCreator<EditorStore> = (set, get) => ({
           activeTabId: newActiveTabId,
           previewTabId: previewTabId === fileId ? null : previewTabId,
         },
-      },
-    }));
-  },
-
-  closeAllTabs: (projectId) => {
-    const key = projectId.toString();
-    set((state) => ({
-      tabs: {
-        ...state.tabs,
-        [key]: defaultTabState,
       },
     }));
   },
