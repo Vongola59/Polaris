@@ -7,12 +7,14 @@ interface ChatMessageProps {
   role: "user" | "assistant";
   content: string;
   streaming?: boolean;
+  thinkingLabel?: string;
 }
 
 export const ChatMessage = memo(({
   role,
   content,
   streaming = false,
+  thinkingLabel,
 }: ChatMessageProps) => {
   const isUser = role === "user";
 
@@ -40,7 +42,7 @@ export const ChatMessage = memo(({
           )
         ) : (
           <span className="text-muted-foreground">
-            {streaming ? "Thinking..." : "（无内容）"}
+            {streaming ? (thinkingLabel ?? "Thinking...") : "（无内容）"}
           </span>
         )}
 

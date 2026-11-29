@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type ToolStatus = {
+  id: string;
   name: string;
   status: "start" | "done" | "error";
 };
@@ -28,11 +29,12 @@ interface SendOptions {
  */
 export const useChatStream = (options?: { onDone?: () => void }) => {
   const [text, setText] = useState("");
-  const [tool, setTool] = useState<ToolStatus | null>(null);
+  const [tools, setTools] = useState<ToolStatus[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const toolSeqRef = useRef(0);
   const textRef = useRef("");
   const onDoneRef = useRef(options?.onDone);
 
@@ -47,7 +49,7 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
   const reset = useCallback(() => {
     setText("");
     textRef.current = "";
-    setTool(null);
+    setTools([]);
     setError(null);
   }, []);
 
@@ -60,7 +62,8 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
 
     setText("");
     textRef.current = "";
-    setTool(null);
+    setTools([]);
+    toolSeqRef.current = 0;
     setError(null);
     setIsStreaming(true);
 
@@ -106,7 +109,34 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
               textRef.current += event.delta;
               setText(textRef.current);
             } else if (event.type === "tool") {
-              setTool({ name: event.name, status: event.status });
+              if (event.status === "start") {
+                toolSeqRef.current += 1;
+                const id = `tool-${toolSeqRef.current}`;
+                setTools((prev) => [
+                  ...prev,
+                  { id, name: event.name, status: "start" },
+                ]);
+              } else {
+                setTools((prev) => {
+                  let index = -1;
+
+                  for (let i = prev.length - 1; i >= 0; i -= 1) {
+                    if (
+                      prev[i].name === event.name &&
+                      prev[i].status === "start"
+                    ) {
+                      index = i;
+                      break;
+                    }
+                  }
+
+                  if (index === -1) return prev;
+
+                  const next = [...prev];
+                  next[index] = { ...next[index], status: event.status };
+                  return next;
+                });
+              }
             } else if (event.type === "error") {
               setError(event.message);
             }
@@ -129,5 +159,14 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
     }
   }, []);
 
-  return { text, tool, isStreaming, error, send, stop, reset };
+  return {
+    text,
+    tools,
+    tool: tools[tools.length - 1] ?? null,
+    isStreaming,
+    error,
+    send,
+    stop,
+    reset,
+  };
 };

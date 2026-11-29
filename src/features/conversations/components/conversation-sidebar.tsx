@@ -119,6 +119,9 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     stream.isStreaming ||
     !!conversationMessages?.some((message) => message.status === "processing");
 
+  const activeTool =
+    [...stream.tools].reverse().find((tool) => tool.status === "start") ?? null;
+
   const handleCreateConversation = useCallback(async () => {
     stream.stop();
     stream.reset();
@@ -332,19 +335,31 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
                 role="assistant"
                 content={stream.text}
                 streaming
+                thinkingLabel={
+                  activeTool
+                    ? `正在${getToolLabel(activeTool.name)}…`
+                    : undefined
+                }
               />
             )}
 
-            {stream.tool && stream.isStreaming && (
-              <div className="flex items-center gap-1.5 pl-8 text-xs text-muted-foreground">
-                {stream.tool.status === "start" ? (
-                  <Loader2Icon className="size-3 animate-spin" />
-                ) : stream.tool.status === "done" ? (
-                  <CheckIcon className="size-3 text-emerald-500" />
-                ) : (
-                  <XIcon className="size-3 text-destructive" />
-                )}
-                <span>{getToolLabel(stream.tool.name)}</span>
+            {stream.tools.length > 0 && stream.isStreaming && (
+              <div className="ml-8 flex flex-col gap-1 border-l border-border pl-2">
+                {stream.tools.map((tool) => (
+                  <div
+                    key={tool.id}
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                  >
+                    {tool.status === "start" ? (
+                      <Loader2Icon className="size-3 animate-spin" />
+                    ) : tool.status === "done" ? (
+                      <CheckIcon className="size-3 text-emerald-500" />
+                    ) : (
+                      <XIcon className="size-3 text-destructive" />
+                    )}
+                    <span>{getToolLabel(tool.name)}</span>
+                  </div>
+                ))}
               </div>
             )}
 
