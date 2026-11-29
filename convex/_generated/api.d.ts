@@ -10,6 +10,7 @@
 
 import type * as auth from "../auth.js";
 import type * as conversations from "../conversations.js";
+import type * as crons from "../crons.js";
 import type * as files from "../files.js";
 import type * as pending_changes from "../pending_changes.js";
 import type * as projects from "../projects.js";
@@ -24,6 +25,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   conversations: typeof conversations;
+  crons: typeof crons;
   files: typeof files;
   pending_changes: typeof pending_changes;
   projects: typeof projects;

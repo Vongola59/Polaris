@@ -38,7 +38,7 @@ export const upsert = mutation({
 
     const file = await ctx.db.get("files", args.fileId);
 
-    if (!file || file.projectId !== args.projectId) {
+    if (!file || file.deletedAt || file.projectId !== args.projectId) {
       throw new Error("File not found in this project");
     }
 
@@ -94,12 +94,18 @@ export const getByFile = query({
   handler: async (ctx, args) => {
     validateInternalKey(args.internalKey);
 
-    return await ctx.db
+    const change = await ctx.db
       .query("pendingChanges")
       .withIndex("by_file_status", (q) =>
         q.eq("fileId", args.fileId).eq("status", "pending")
       )
       .first();
+
+    if (!change) return null;
+
+    const file = await ctx.db.get("files", change.fileId);
+
+    return file && !file.deletedAt ? change : null;
   },
 });
 
@@ -129,14 +135,18 @@ export const getByProject = query({
       .order("desc")
       .collect();
 
-    return await Promise.all(
+    const result = await Promise.all(
       changes.map(async (change) => {
         const file = await ctx.db.get("files", change.fileId);
+
+        if (!file || file.deletedAt) {
+          return null;
+        }
 
         return {
           _id: change._id,
           fileId: change.fileId,
-          fileName: file?.name ?? "unknown",
+          fileName: file.name,
           baseVersion: change.baseVersion,
           beforeContent: change.beforeContent,
           afterContent: change.afterContent,
@@ -144,6 +154,8 @@ export const getByProject = query({
         };
       })
     );
+
+    return result.filter((change) => change !== null);
   },
 });
 
@@ -169,7 +181,7 @@ export const accept = mutation({
 
     const file = await ctx.db.get("files", change.fileId);
 
-    if (!file) {
+    if (!file || file.deletedAt) {
       throw new Error("File not found");
     }
 
@@ -229,7 +241,7 @@ export const reject = mutation({
 
     const file = await ctx.db.get("files", change.fileId);
 
-    if (!file) {
+    if (!file || file.deletedAt) {
       throw new Error("File not found");
     }
 

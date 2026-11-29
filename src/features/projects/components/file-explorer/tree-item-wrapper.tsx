@@ -1,4 +1,14 @@
+import { useState } from "react";
+
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   ContextMenu,
   ContextMenuItem,
@@ -34,7 +44,10 @@ export const TreeItemWrapper = ({
   onCreateFile?: () => void;
   onCreateFolder?: () => void;
 }) => {
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
   return (
+    <>
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <button
@@ -85,16 +98,48 @@ export const TreeItemWrapper = ({
             Enter
           </ContextMenuShortcut>
         </ContextMenuItem>
-         <ContextMenuItem 
-          onClick={onDelete}
+         <ContextMenuItem
+          onClick={() => setConfirmOpen(true)}
           className="text-sm"
         >
-          Delete Permanently
+          移到回收站
           <ContextMenuShortcut>
             ⌘ Backspace
           </ContextMenuShortcut>
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+
+    <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>移到回收站？</DialogTitle>
+          <DialogDescription>
+            “{item.name}”会移到回收站，可以稍后恢复。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="subtle"
+            size="sm"
+            onClick={() => setConfirmOpen(false)}
+          >
+            取消
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={() => {
+              setConfirmOpen(false);
+              onDelete?.();
+            }}
+          >
+            移到回收站
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 };

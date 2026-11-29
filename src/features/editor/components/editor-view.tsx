@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   useFile,
@@ -12,6 +12,7 @@ import { useEditor } from "../hooks/use-editor";
 import { TopNavigation } from "./top-navigation";
 import { FileBreadcrumbs } from "./file-breadcrumbs";
 import { Id } from "../../../../convex/_generated/dataModel";
+import { useEditorSaveStore } from "../store/use-editor-save-store";
 import { AlertTriangleIcon, RefreshCwIcon } from "lucide-react";
 
 const DEBOUNCE_MS = 1500;
@@ -24,6 +25,20 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
   const projectFiles = useFiles(projectId);
   const updateFile = useUpdateFile();
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pendingSaveRef = useRef<{
+    fileId: Id<"files">;
+    content: string;
+    version: number;
+  } | null>(null);
+  const activeFileRef = useRef(activeFile);
+
+  const markDirty = useEditorSaveStore((state) => state.markDirty);
+  const markClean = useEditorSaveStore((state) => state.markClean);
+  const setFlush = useEditorSaveStore((state) => state.setFlush);
+
+  useEffect(() => {
+    activeFileRef.current = activeFile;
+  }, [activeFile]);
 
   // 每个文件最近几次由本编辑器提交保存的内容。
   // 订阅推回其中任意一条，都说明是本编辑器的回包，不能当成外部更新。
@@ -42,40 +57,89 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
     activeFile?.type === "file" && Boolean(activeFile.storageId);
   const isActiveFileText = activeFile?.type === "file" && !activeFile.storageId;
 
-  // Cleanup pending debounced updates on unmount or file change
-  useEffect(() => {
-    return () => {
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-      }
-    };
-  }, [activeTabId]);
+  const saveFile = useCallback(
+    async (fileId: Id<"files">, content: string, version: number) => {
+      // 先记账再发请求：订阅回包可能比 mutation 的 resolve 先到
+      setLastSavedByFile((prev) => {
+        const saved = prev[fileId] ?? [];
+        if (saved[saved.length - 1] === content) return prev;
+        return {
+          ...prev,
+          [fileId]: [...saved, content].slice(-MAX_REMEMBERED_SAVES),
+        };
+      });
+      setConflictError(null);
 
-  const handleUpdateFile = (fileId: Id<"files">, content: string) => {
-    if (!activeFile) return;
+      try {
+        await updateFile({ id: fileId, content, version });
+        markClean(fileId);
+        return true;
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : "Unknown error";
 
-    // 先记账再发请求：订阅回包可能比 mutation 的 resolve 先到
-    setLastSavedByFile((prev) => {
-      const saved = prev[fileId] ?? [];
-      if (saved[saved.length - 1] === content) return prev;
-      return { ...prev, [fileId]: [...saved, content].slice(-MAX_REMEMBERED_SAVES) };
-    });
-    setConflictError(null);
-
-    updateFile(
-      { id: fileId, content, version: activeFile.version ?? 1 }
-    ).catch((error) => {
-      const errorMessage = error instanceof Error ? error.message : "Unknown error";
-      
-      // Check for version conflict
-      if (errorMessage.includes("modified by another user")) {
         setConflictError({
           fileId,
-          message: "File has been modified by AI. Please refresh to see the latest version.",
+          message: errorMessage.includes("modified by another user")
+            ? "File has been modified by AI. Please refresh to see the latest version."
+            : `保存失败：${errorMessage}`,
         });
+        // 保存失败时保持 dirty，下一次 flush 还会重试
+        return false;
       }
-    });
-  };
+    },
+    [markClean, updateFile]
+  );
+
+  /**
+   * 立即写掉 debounce 中的内容。
+   * 关闭 tab / 切文件 / 卸载编辑器时都会调用，避免最后 1.5s 的输入丢失。
+   */
+  const flushPendingSave = useCallback(
+    async (fileId?: string) => {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+
+      const pending = pendingSaveRef.current;
+
+      // 指定文件但待保存的是另一个文件：不能拿它冒充目标文件的保存
+      if (fileId && pending && pending.fileId !== fileId) {
+        return false;
+      }
+
+      if (!pending) {
+        // 没有待保存内容时，检查目标文件是否仍处于 dirty（例如上次保存失败）
+        return fileId
+          ? !useEditorSaveStore.getState().dirtyFileIds.has(fileId)
+          : true;
+      }
+
+      pendingSaveRef.current = null;
+      return saveFile(pending.fileId, pending.content, pending.version);
+    },
+    [saveFile]
+  );
+
+  const flushRef = useRef(flushPendingSave);
+
+  useEffect(() => {
+    flushRef.current = flushPendingSave;
+  }, [flushPendingSave]);
+
+  // 提供给 diff 审阅弹窗：接受 AI 改动前先落掉本地未保存内容
+  useEffect(() => {
+    setFlush(flushPendingSave);
+    return () => setFlush(null);
+  }, [flushPendingSave, setFlush]);
+
+  // activeTabId 变化（切文件 / 关 tab）或组件卸载时，先把待保存内容落库
+  useEffect(() => {
+    return () => {
+      void flushRef.current();
+    };
+  }, [activeTabId]);
 
   return (
     <div className="h-full flex flex-col">
@@ -100,7 +164,7 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
                 ? "正在加载文件…"
                 : projectFiles.length === 0
                   ? "还没有文件，让右侧 AI 创建第一个文件"
-                  : "从左侧文件树选择一个文件，或让右侧 AI 创建一个"}
+                  : "从左侧文件树选择一个文件"}
             </p>
           </div>
         )}
@@ -132,12 +196,22 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
                   : activeFile.content
               }
               onChange={(content: string) => {
+                const file = activeFileRef.current;
+                if (!file || file.type !== "file") return;
+
+                markDirty(file._id);
+                pendingSaveRef.current = {
+                  fileId: file._id,
+                  content,
+                  version: file.version ?? 1,
+                };
+
                 if (timeoutRef.current) {
                   clearTimeout(timeoutRef.current);
                 }
 
                 timeoutRef.current = setTimeout(() => {
-                  handleUpdateFile(activeFile._id, content);
+                  void flushPendingSave();
                 }, DEBOUNCE_MS);
               }}
             />

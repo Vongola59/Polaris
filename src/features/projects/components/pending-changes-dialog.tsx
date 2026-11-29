@@ -21,6 +21,7 @@ import {
 } from "../hooks/use-pending-changes";
 
 import { Id } from "../../../../convex/_generated/dataModel";
+import { useEditorSaveStore } from "@/features/editor/store/use-editor-save-store";
 
 const MAX_RENDER_LINES = 2000;
 
@@ -43,6 +44,9 @@ export const PendingChangesDialog = ({
   const [busy, setBusy] = useState(false);
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
 
+  const dirtyFileIds = useEditorSaveStore((state) => state.dirtyFileIds);
+  const flushPendingSave = useEditorSaveStore((state) => state.flush);
+
   const selected =
     changes?.find((change) => change._id === selectedId) ?? changes?.[0];
 
@@ -53,6 +57,10 @@ export const PendingChangesDialog = ({
 
   const stats = useMemo(() => getDiffStats(diff), [diff]);
 
+  const selectedIsDirty = selected
+    ? dirtyFileIds.has(selected.fileId)
+    : false;
+
   const handleAccept = async () => {
     if (!selected || busy) return;
 
@@ -60,6 +68,25 @@ export const PendingChangesDialog = ({
     setConflictMessage(null);
 
     try {
+      // 目标文件还有 debounce 中的本地修改时，先 flush。
+      // flush 会推进文件版本，accept 的版本校验随之失败 —— 这是期望行为：
+      // 宁可让 AI 提案变成冲突，也不能静默覆盖用户刚写的内容。
+      if (selectedIsDirty) {
+        if (!flushPendingSave) {
+          setConflictMessage("该文件有未保存内容，请先回到编辑器保存。");
+          return;
+        }
+
+        const saved = await flushPendingSave(selected.fileId);
+
+        if (!saved) {
+          setConflictMessage(
+            "本地修改保存失败，无法安全接受这次 AI 改动。请先在编辑器里处理冲突。"
+          );
+          return;
+        }
+      }
+
       const result = await acceptChange({ changeId: selected._id });
 
       if (!result.ok) {
@@ -193,10 +220,16 @@ export const PendingChangesDialog = ({
                     ) : (
                       <CheckIcon className="size-3.5" />
                     )}
-                    接受
+                    {selectedIsDirty ? "保存并接受" : "接受"}
                   </Button>
                 </div>
               </div>
+
+              {selectedIsDirty && (
+                <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                  该文件有未保存修改。接受时会先保存；如果 AI 提案基于旧版本，会提示冲突。
+                </div>
+              )}
 
               {conflictMessage && (
                 <div className="mb-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">

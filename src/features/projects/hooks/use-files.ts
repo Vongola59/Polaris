@@ -135,3 +135,11 @@ export const useFolderContents = ({
     enabled ? { projectId, parentId } : "skip",
   );
 };
+
+export const useRestoreFile = () => {
+  return useMutation(api.files.restoreFile);
+};
+
+export const useDeletedRoots = (projectId: Id<"projects">) => {
+  return useQuery(api.files.getDeletedRoots, { projectId });
+};

@@ -108,7 +108,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
-    // 同一会话里上一次没跑完的占位消息先作废，避免 UI 一直转圈
+    // 同一会话里上一次没跑完的任务：先 abort 同进程的旧 stream，
+    // 再改库状态。只改状态的话，旧模型仍会继续调工具、继续写文件。
+    const previousProcessing = await convex.query(
+      api.system.getProcessingMessages,
+      { internalKey, projectId: projectId as Id<"projects"> }
+    );
+
+    for (const message of previousProcessing) {
+      if (message.conversationId === conversationId) {
+        activeStreams.get(message._id)?.abort();
+      }
+    }
+
     await convex.mutation(api.system.cancelProcessingMessages, {
       internalKey,
       projectId: projectId as Id<"projects">,

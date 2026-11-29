@@ -31,6 +31,8 @@ const buttonVariants = cva(
           "border border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
         primary:
           "border border-primary/30 bg-primary text-primary-foreground hover:bg-primary/90",
+        danger:
+          "border border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",

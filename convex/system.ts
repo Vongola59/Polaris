@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 
 const validateInternalKey = (key: string) => {
   const internalKey = process.env.POLARIS_CONVEX_INTERNAL_KEY;
@@ -226,10 +226,12 @@ export const getProjectFiles = query({
   handler: async (ctx, args) => {
     validateInternalKey(args.internalKey);
 
-    return await ctx.db
+    const files = await ctx.db
       .query("files")
       .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
       .collect();
+
+    return files.filter((file) => !file.deletedAt);
   },
 });
 
@@ -242,7 +244,9 @@ export const getFileById = query({
   handler: async (ctx, args) => {
     validateInternalKey(args.internalKey);
 
-    return await ctx.db.get(args.fileId);
+    const file = await ctx.db.get(args.fileId);
+
+    return file && !file.deletedAt ? file : null;
   },
 });
 
@@ -259,7 +263,7 @@ export const updateFile = mutation({
 
     const file = await ctx.db.get(args.fileId);
 
-    if (!file) {
+    if (!file || file.deletedAt) {
       throw new Error("File not found");
     }
 
@@ -314,7 +318,10 @@ export const createFile = mutation({
       .collect();
 
     const existing = files.find(
-      (file) => file.name === args.name && file.type === "file"
+      (file) =>
+        !file.deletedAt &&
+        file.name === args.name &&
+        file.type === "file"
     );
 
     if (existing) {
@@ -362,7 +369,10 @@ export const createFiles = mutation({
 
     for (const file of args.files) {
       const existing = existingFiles.find(
-        (f) => f.name === file.name && f.type === "file"
+        (f) =>
+          !f.deletedAt &&
+          f.name === file.name &&
+          f.type === "file"
       );
 
       if (existing) {
@@ -410,7 +420,10 @@ export const createFolder = mutation({
       .collect();
 
     const existing = files.find(
-      (file) => file.name === args.name && file.type === "folder"
+      (file) =>
+        !file.deletedAt &&
+        file.name === args.name &&
+        file.type === "folder"
     );
 
     if (existing) {
@@ -441,7 +454,7 @@ export const renameFile = mutation({
     validateInternalKey(args.internalKey);
 
     const file = await ctx.db.get(args.fileId);
-    if (!file) {
+    if (!file || file.deletedAt) {
       throw new Error("File not found");
     }
 
@@ -455,6 +468,7 @@ export const renameFile = mutation({
 
     const existing = siblings.find(
       (sibling) =>
+        !sibling.deletedAt &&
         sibling.name === args.newName &&
         sibling.type === file.type &&
         sibling._id !== args.fileId
@@ -482,20 +496,22 @@ export const deleteFile = mutation({
   handler: async (ctx, args) => {
     validateInternalKey(args.internalKey);
 
-     const file = await ctx.db.get(args.fileId);
+    const file = await ctx.db.get(args.fileId);
+
     if (!file) {
       throw new Error("File not found");
     }
 
-    // Recursively delete file/folder and all descendants
-    const deleteRecursive = async (fileId: typeof args.fileId) => {
+    // AI 删除同样走软删除，进入回收站
+    const deletedAt = Date.now();
+
+    const markDeleted = async (fileId: typeof args.fileId) => {
       const item = await ctx.db.get(fileId);
 
-      if (!item) {
+      if (!item || item.deletedAt) {
         return;
       }
 
-      // If it's a folder, delete all children first
       if (item.type === "folder") {
         const children = await ctx.db
           .query("files")
@@ -505,20 +521,14 @@ export const deleteFile = mutation({
           .collect();
 
         for (const child of children) {
-          await deleteRecursive(child._id);
+          await markDeleted(child._id);
         }
       }
 
-      // Delete storage file if it exists
-      if (item.storageId) {
-        await ctx.storage.delete(item.storageId);
-      }
-
-      // Delete the file/folder itself
-      await ctx.db.delete(fileId);
+      await ctx.db.patch(fileId, { deletedAt });
     };
 
-    await deleteRecursive(args.fileId);
+    await markDeleted(args.fileId);
 
     return args.fileId;
   },
@@ -579,7 +589,10 @@ export const createBinaryFile = mutation({
       .collect();
 
     const existing = files.find(
-      (file) => file.name === args.name && file.type === "file"
+      (file) =>
+        !file.deletedAt &&
+        file.name === args.name &&
+        file.type === "file"
     );
 
     if (existing) {
@@ -650,5 +663,31 @@ export const backfillFileVersions = mutation({
     }
 
     return { patched, total: files.length };
+  },
+});
+
+/**
+ * 定时清理：进程被 HMR/重启杀掉时，processing 占位消息会永远卡住。
+ * 超过 5 分钟仍未结束的，一律标成 cancelled。
+ */
+export const reapStaleProcessing = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - 5 * 60 * 1000;
+
+    const processing = await ctx.db
+      .query("messages")
+      .withIndex("by_status", (q) => q.eq("status", "processing"))
+      .collect();
+
+    const stale = processing.filter(
+      (message) => message._creationTime < cutoff
+    );
+
+    for (const message of stale) {
+      await ctx.db.patch(message._id, { status: "cancelled" });
+    }
+
+    return { cancelled: stale.length };
   },
 });

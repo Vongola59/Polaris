@@ -1,5 +1,11 @@
 import { memo, useState } from "react"
-import { ChevronRightIcon, CopyMinusIcon, FilePlusCornerIcon, FolderPlusIcon } from "lucide-react"
+import {
+  ChevronRightIcon,
+  CopyMinusIcon,
+  FilePlusCornerIcon,
+  FolderPlusIcon,
+  Trash2Icon,
+} from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -14,6 +20,7 @@ import {
 import { CreateInput } from "./create-input"
 import { LoadingRow } from "./loading-row"
 import { Tree } from "./tree"
+import { TrashDialog } from "./trash-dialog"
 
 export const FileExplorer = memo(({
   projectId
@@ -22,6 +29,7 @@ export const FileExplorer = memo(({
 }) => {
   const [isOpen, setIsOpen] = useState(true);
   const [creating, setCreating] = useState<"file" | "folder" | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
 
   const project = useProject(projectId);
   const rootFiles = useFolderContents({
@@ -101,6 +109,13 @@ export const FileExplorer = memo(({
               <FolderPlusIcon className="size-3.5" />
             </button>
             <button
+              onClick={() => setTrashOpen(true)}
+              className="w-7 h-5 flex items-center justify-center"
+              title="回收站"
+            >
+              <Trash2Icon className="size-3.5" />
+            </button>
+            <button
               onClick={handleCollapseAll}
               className="w-7 h-5 flex items-center justify-center"
             >
@@ -130,6 +145,12 @@ export const FileExplorer = memo(({
           </>
         )}
       </ScrollArea>
+
+      <TrashDialog
+        projectId={projectId}
+        open={trashOpen}
+        onOpenChange={setTrashOpen}
+      />
     </div>
   )
 })

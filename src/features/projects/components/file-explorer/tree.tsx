@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState, useRef, useEffect } from "react";
 
 import { ChevronRightIcon } from "lucide-react";
+import { toast } from "sonner";
 import { FileIcon, FolderIcon } from "@react-symbols/icons/utils";
 
 import { cn } from "@/lib/utils";
@@ -115,7 +116,11 @@ const TreeInternal = ({
   // 重命名一次就会改变 Hook 数量，React 会直接抛错。
   const handleDeleteFile = useCallback(() => {
     closeTab(item._id);
-    deleteFile({ id: item._id });
+    void deleteFile({ id: item._id })
+      .then(() => toast.success("已移到回收站"))
+      .catch((error: unknown) =>
+        toast.error(error instanceof Error ? error.message : "删除失败")
+      );
   }, [closeTab, deleteFile, item._id]);
 
   const handleOpenFile = useCallback(() => {
@@ -153,7 +158,11 @@ const TreeInternal = ({
   }, []);
 
   const handleDeleteFolder = useCallback(() => {
-    deleteFile({ id: item._id });
+    void deleteFile({ id: item._id })
+      .then(() => toast.success("已移到回收站"))
+      .catch((error: unknown) =>
+        toast.error(error instanceof Error ? error.message : "删除失败")
+      );
   }, [deleteFile, item._id]);
 
   if (item.type === "file") {

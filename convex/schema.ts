@@ -44,6 +44,8 @@ export default defineSchema({
     // 早期数据里可能没有这个字段；读取时统一按 1 处理，
     // system.backfillFileVersions 会把它补齐。
     version: v.optional(v.number()),
+    // 软删除：非空表示在回收站里，所有读取路径都要过滤掉
+    deletedAt: v.optional(v.number()),
   })
     .index("by_project", ["projectId"])
     .index("by_parent", ["parentId"])
@@ -87,5 +89,6 @@ export default defineSchema({
     ),
   })
     .index("by_conversation", ["conversationId"])
-    .index("by_project_status", ["projectId", "status"]),
+    .index("by_project_status", ["projectId", "status"])
+    .index("by_status", ["status"]),
 });
