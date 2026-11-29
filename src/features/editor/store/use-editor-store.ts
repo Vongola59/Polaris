@@ -1,4 +1,5 @@
-import { create } from "zustand";
+import { create, type StateCreator } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 import { Id } from "../../../../convex/_generated/dataModel";
 
 interface TabState {
@@ -26,9 +27,18 @@ interface EditorStore {
   closeTab: (projectId: Id<"projects">, fileId: Id<"files">) => void;
   closeAllTabs: (projectId: Id<"projects">) => void;
   setActiveTab: (projectId: Id<"projects">, fileId: Id<"files">) => void;
+  pruneProjectTabs: (
+    projectId: Id<"projects">,
+    validFileIds: ReadonlySet<string>
+  ) => void;
+  pruneProjects: (validProjectIds: ReadonlySet<string>) => void;
 }
 
-export const useEditorStore = create<EditorStore>()((set, get) => ({
+let suppressStorageWrites = false;
+let hydratedUserId: string | null = null;
+let hydrationQueue: Promise<void> = Promise.resolve();
+
+const editorStoreCreator: StateCreator<EditorStore> = (set, get) => ({
   tabs: {},
 
   getTabState: (projectId) => {
@@ -42,18 +52,12 @@ export const useEditorStore = create<EditorStore>()((set, get) => ({
     const state = prevTabs[key] ?? defaultTabState;
     const { openTabs, previewTabId } = state;
     const isOpen = openTabs.includes(fileId);
-
     const nextTabs = { ...prevTabs };
 
     if (!isOpen && !pinned) {
-      let newOpenTabs: Id<"files">[];
-      if (previewTabId) {
-        newOpenTabs = openTabs.map((id) =>
-          id === previewTabId ? fileId : id
-        );
-      } else {
-        newOpenTabs = [...openTabs, fileId];
-      }
+      const newOpenTabs = previewTabId
+        ? openTabs.map((id) => (id === previewTabId ? fileId : id))
+        : [...openTabs, fileId];
 
       nextTabs[key] = {
         ...state,
@@ -86,8 +90,7 @@ export const useEditorStore = create<EditorStore>()((set, get) => ({
 
   closeTab: (projectId, fileId) => {
     const key = projectId.toString();
-    const prevTabs = get().tabs;
-    const state = prevTabs[key] ?? defaultTabState;
+    const state = get().tabs[key] ?? defaultTabState;
     const { openTabs, activeTabId, previewTabId } = state;
     const tabIndex = openTabs.indexOf(fileId);
 
@@ -105,15 +108,15 @@ export const useEditorStore = create<EditorStore>()((set, get) => ({
       }
     }
 
-    set(state => ({
+    set((current) => ({
       tabs: {
-        ...state.tabs,
+        ...current.tabs,
         [key]: {
           openTabs: newOpenTabs,
           activeTabId: newActiveTabId,
           previewTabId: previewTabId === fileId ? null : previewTabId,
-        }
-      }
+        },
+      },
     }));
   },
 
@@ -142,4 +145,96 @@ export const useEditorStore = create<EditorStore>()((set, get) => ({
       };
     });
   },
-}));
+
+  pruneProjectTabs: (projectId, validFileIds) => {
+    const key = projectId.toString();
+    const current = get().tabs[key];
+    if (!current) return;
+
+    const openTabs = current.openTabs.filter((fileId) =>
+      validFileIds.has(fileId)
+    );
+    const activeTabId =
+      current.activeTabId && openTabs.includes(current.activeTabId)
+        ? current.activeTabId
+        : openTabs.at(-1) ?? null;
+    const previewTabId =
+      current.previewTabId && openTabs.includes(current.previewTabId)
+        ? current.previewTabId
+        : null;
+
+    if (
+      openTabs.length === current.openTabs.length &&
+      activeTabId === current.activeTabId &&
+      previewTabId === current.previewTabId
+    ) {
+      return;
+    }
+
+    set((state) => ({
+      tabs: {
+        ...state.tabs,
+        [key]: { openTabs, activeTabId, previewTabId },
+      },
+    }));
+  },
+
+  pruneProjects: (validProjectIds) => {
+    set((state) => {
+      const tabs = Object.fromEntries(
+        Object.entries(state.tabs).filter(([projectId]) =>
+          validProjectIds.has(projectId)
+        )
+      );
+      if (Object.keys(tabs).length === Object.keys(state.tabs).length) {
+        return state;
+      }
+      return { tabs };
+    });
+  },
+});
+
+export const useEditorStore = create<EditorStore>()(
+  persist(editorStoreCreator, {
+    name: "polaris-editor-tabs",
+    storage: createJSONStorage(() => ({
+      getItem: (name) => window.localStorage.getItem(name),
+      setItem: (name, value) => {
+        if (!suppressStorageWrites) {
+          window.localStorage.setItem(name, value);
+        }
+      },
+      removeItem: (name) => window.localStorage.removeItem(name),
+    })),
+    partialize: (state) => ({ tabs: state.tabs }),
+    skipHydration: true,
+  })
+);
+
+export const hydrateEditorStoreForUser = (userId: string): Promise<void> => {
+  const hydrate = async () => {
+    if (hydratedUserId === userId && useEditorStore.persist.hasHydrated()) {
+      return;
+    }
+
+    suppressStorageWrites = true;
+    useEditorStore.persist.setOptions({
+      name: `polaris-editor-tabs:${encodeURIComponent(userId)}`,
+    });
+    useEditorStore.setState(useEditorStore.getInitialState(), true);
+
+    try {
+      await useEditorStore.persist.rehydrate();
+      if (!useEditorStore.persist.hasHydrated()) {
+        throw new Error("Unable to restore saved editor tabs");
+      }
+      hydratedUserId = userId;
+    } finally {
+      suppressStorageWrites = false;
+    }
+  };
+
+  const nextHydration = hydrationQueue.then(hydrate);
+  hydrationQueue = nextHydration.catch(() => undefined);
+  return nextHydration;
+};

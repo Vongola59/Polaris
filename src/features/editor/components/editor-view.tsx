@@ -11,20 +11,31 @@ import { Id } from "../../../../convex/_generated/dataModel";
 import { AlertTriangleIcon, RefreshCwIcon } from "lucide-react";
 
 const DEBOUNCE_MS = 1500;
+// 记住最近几次自己保存的内容，用来识别订阅回包（回包可能乱序/晚到）
+const MAX_REMEMBERED_SAVES = 3;
 
 export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
   const { activeTabId } = useEditor(projectId);
   const activeFile = useFile(activeTabId);
   const updateFile = useUpdateFile();
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const [conflictError, setConflictError] = useState<string | null>(null);
+
+  // 每个文件最近几次由本编辑器提交保存的内容。
+  // 订阅推回其中任意一条，都说明是本编辑器的回包，不能当成外部更新。
+  // 为什么不只记最近一次：保存 C2 后、回包到达前，服务端内容还是 C1，
+  // 只记最后一次会让 C1 看起来像"外部内容"，反而把正在编辑的文档覆盖掉。
+  // 为什么不用"内容 === 当前 doc"：回包可能在用户继续输入之后才到。
+  const [lastSavedByFile, setLastSavedByFile] = useState<Record<string, string[]>>({});
+  const [conflictError, setConflictError] = useState<{
+    fileId: Id<"files">;
+    message: string;
+  } | null>(null);
 
   const isActiveFileBinary = activeFile && activeFile.storageId;
   const isActiveFileText = activeFile && !activeFile.storageId;
 
   // Cleanup pending debounced updates on unmount or file change
   useEffect(() => {
-    setConflictError(null);
     return () => {
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current);
@@ -35,6 +46,14 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
   const handleUpdateFile = (fileId: Id<"files">, content: string) => {
     if (!activeFile) return;
 
+    // 先记账再发请求：订阅回包可能比 mutation 的 resolve 先到
+    setLastSavedByFile((prev) => {
+      const saved = prev[fileId] ?? [];
+      if (saved[saved.length - 1] === content) return prev;
+      return { ...prev, [fileId]: [...saved, content].slice(-MAX_REMEMBERED_SAVES) };
+    });
+    setConflictError(null);
+
     updateFile(
       { id: fileId, content, version: activeFile.version }
     ).catch((error) => {
@@ -42,7 +61,10 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
       
       // Check for version conflict
       if (errorMessage.includes("modified by another user")) {
-        setConflictError("File has been modified by AI. Please refresh to see the latest version.");
+        setConflictError({
+          fileId,
+          message: "File has been modified by AI. Please refresh to see the latest version.",
+        });
       }
     });
   };
@@ -67,11 +89,11 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
         )}
         {isActiveFileText && (
           <>
-            {conflictError && (
+            {conflictError?.fileId === activeFile._id && (
               <div className="flex items-center justify-between px-4 py-2 bg-yellow-500/10 border-b border-yellow-500/20">
                 <div className="flex items-center gap-2 text-sm text-yellow-600 dark:text-yellow-400">
                   <AlertTriangleIcon className="size-4" />
-                  <span>{conflictError}</span>
+                  <span>{conflictError.message}</span>
                 </div>
                 <button
                   onClick={() => window.location.reload()}
@@ -86,6 +108,12 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
               key={activeFile._id}
               fileName={activeFile.name}
               initialValue={activeFile.content}
+              externalValue={
+                activeFile.content != null &&
+                lastSavedByFile[activeFile._id]?.includes(activeFile.content)
+                  ? null
+                  : activeFile.content
+              }
               onChange={(content: string) => {
                 if (timeoutRef.current) {
                   clearTimeout(timeoutRef.current);

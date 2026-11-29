@@ -2,8 +2,6 @@ import { Tooltip, showTooltip, EditorView } from "@codemirror/view";
 import { StateField, EditorState } from "@codemirror/state";
 import { showQuickEditEffect, quickEditState } from "./quick-edit";
 
-let editorView: EditorView | null = null;
-
 const createTooltipForSelection = (
   state: EditorState
 ): readonly Tooltip[] => {
@@ -23,7 +21,8 @@ const createTooltipForSelection = (
       pos: selection.to,
       above: false,
       strictSide: false,
-      create() {
+      // Tooltip.create 自带当前编辑器视图，不需要再从模块级变量里取
+      create(view: EditorView) {
         const dom = document.createElement("div");
         dom.className =
           "bg-popover text-popover-foreground z-50 rounded-sm border border-input p-1 shadow-md flex items-center gap-2 text-sm";
@@ -43,11 +42,9 @@ const createTooltipForSelection = (
         quickEditButton.appendChild(quickEditButtonShortcut);
 
         quickEditButton.onclick = () => {
-          if (editorView) {
-            editorView.dispatch({
-              effects: showQuickEditEffect.of(true),
-            });
-          }
+          view.dispatch({
+            effects: showQuickEditEffect.of(true),
+          });
         };
 
         dom.appendChild(quickEditButton);
@@ -81,11 +78,4 @@ const selectionTooltipField = StateField.define<readonly Tooltip[]>({
   ),
 });
 
-const captureViewExtension = EditorView.updateListener.of((update) => {
-  editorView = update.view;
-});
-
-export const selectionTooltip = () => [
-  selectionTooltipField,
-  captureViewExtension,
-];
+export const selectionTooltip = () => [selectionTooltipField];
