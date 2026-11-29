@@ -50,6 +50,12 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     useState<Id<"conversations"> | null>(null);
   const [pastConversationsOpen, setPastConversationsOpen] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  /** 本地先渲染的用户消息：发出即显示，等 Convex 回包后隐藏 */
+  const [pendingMessage, setPendingMessage] = useState<{
+    content: string;
+    conversationId: Id<"conversations">;
+    baseline: number;
+  } | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -76,6 +82,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
   const handleCreateConversation = useCallback(async () => {
     stream.stop();
     stream.reset();
+    setPendingMessage(null);
 
     try {
       const conversationId = await createConversation({
@@ -94,6 +101,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     (conversationId: Id<"conversations">) => {
       stream.stop();
       stream.reset();
+      setPendingMessage(null);
       setSelectedConversationId(conversationId);
     },
     [stream]
@@ -135,11 +143,19 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     if (!message || stream.isStreaming) return;
 
     let conversationId = activeConversationId;
+    const wasNewConversation = !conversationId;
 
     if (!conversationId) {
       conversationId = await handleCreateConversation();
       if (!conversationId) return;
     }
+
+    // 乐观插入：用户消息立刻出现，assistant 的 Thinking 排在它后面
+    setPendingMessage({
+      content: message,
+      conversationId,
+      baseline: wasNewConversation ? 0 : conversationMessages?.length ?? 0,
+    });
 
     setInput("");
     await stream.send({ conversationId, projectId, message });
@@ -149,6 +165,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     handleCreateConversation,
     projectId,
     stream,
+    conversationMessages,
   ]);
 
   // 「用一句话新建项目」跳转过来后，自动发第一条消息
@@ -250,6 +267,15 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
                   />
                 );
               })}
+
+            {pendingMessage &&
+              activeConversationId === pendingMessage.conversationId &&
+              (conversationMessages?.length ?? 0) <= pendingMessage.baseline && (
+                <ChatMessage
+                  role="user"
+                  content={pendingMessage.content}
+                />
+              )}
 
             {stream.isStreaming && (
               <ChatMessage
