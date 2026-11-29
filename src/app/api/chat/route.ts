@@ -1,0 +1,331 @@
+import { z } from "zod";
+import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
+import { generateText, stepCountIs, streamText, type ModelMessage } from "ai";
+
+import {
+  CODING_AGENT_SYSTEM_PROMPT,
+  TITLE_GENERATOR_SYSTEM_PROMPT,
+} from "@/features/conversations/prompt";
+import { DEFAULT_CONVERSATION_TITLE } from "@/features/conversations/constants";
+import { createProjectTools } from "@/features/conversations/tools";
+import { getBailianModel } from "@/lib/ai";
+import { convex } from "@/lib/convex-client";
+
+import { api } from "../../../../convex/_generated/api";
+import { Id } from "../../../../convex/_generated/dataModel";
+
+// 流式响应在 Vercel 上需要更长的函数时限
+export const maxDuration = 120;
+
+const requestSchema = z.object({
+  conversationId: z.string(),
+  projectId: z.string(),
+  message: z.string().min(1),
+});
+
+type StreamEvent =
+  | { type: "text"; delta: string }
+  | { type: "tool"; name: string; status: "start" | "done" | "error" }
+  | { type: "done"; messageId: string }
+  | { type: "error"; message: string };
+
+export async function POST(request: Request) {
+  const { userId } = await auth();
+
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const internalKey = process.env.POLARIS_CONVEX_INTERNAL_KEY;
+
+  if (!internalKey) {
+    return NextResponse.json(
+      { error: "Internal key not configured" },
+      { status: 500 }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const parsed = requestSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0].message },
+      { status: 400 }
+    );
+  }
+
+  const { conversationId, projectId, message } = parsed.data;
+
+  // 模型未配置时尽早失败，避免留下一条永远 processing 的占位消息
+  let model;
+  try {
+    model = getBailianModel();
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Model not configured" },
+      { status: 500 }
+    );
+  }
+
+  try {
+    const conversation = await convex.query(api.system.getConversationById, {
+      internalKey,
+      conversationId: conversationId as Id<"conversations">,
+    });
+
+    if (!conversation || conversation.projectId !== projectId) {
+      return NextResponse.json(
+        { error: "Conversation not found" },
+        { status: 404 }
+      );
+    }
+
+    // 同一会话里上一次没跑完的占位消息先作废，避免 UI 一直转圈
+    const processingMessages = await convex.query(
+      api.system.getProcessingMessages,
+      { internalKey, projectId: projectId as Id<"projects"> }
+    );
+
+    await Promise.all(
+      processingMessages
+        .filter((item) => item.conversationId === conversationId)
+        .map((item) =>
+          convex.mutation(api.system.updateMessageStatus, {
+            internalKey,
+            messageId: item._id,
+            status: "cancelled",
+          })
+        )
+    );
+
+    await convex.mutation(api.system.createMessage, {
+      internalKey,
+      conversationId: conversationId as Id<"conversations">,
+      projectId: projectId as Id<"projects">,
+      role: "user",
+      content: message,
+    });
+
+    const assistantMessageId = await convex.mutation(
+      api.system.createMessage,
+      {
+        internalKey,
+        conversationId: conversationId as Id<"conversations">,
+        projectId: projectId as Id<"projects">,
+        role: "assistant",
+        content: "",
+        status: "processing",
+      }
+    );
+
+    const history = await convex.query(api.system.getRecentMessages, {
+      internalKey,
+      conversationId: conversationId as Id<"conversations">,
+      limit: 20,
+    });
+
+    const messages: ModelMessage[] = history
+      .filter(
+        (item) =>
+          item._id !== assistantMessageId && item.content.trim().length > 0
+      )
+      .map((item) => ({
+        role: item.role,
+        content: item.content,
+      }));
+
+    // 首条消息后异步生成标题，不阻塞主链路；失败也不影响对话
+    if (conversation.title === DEFAULT_CONVERSATION_TITLE) {
+      void (async () => {
+        try {
+          const { text } = await generateText({
+            model,
+            system: TITLE_GENERATOR_SYSTEM_PROMPT,
+            prompt: message,
+            maxOutputTokens: 24,
+          });
+
+          const title = text
+            .trim()
+            .replace(/^["'“”]+|["'“”]+$/g, "")
+            .slice(0, 60);
+
+          if (title) {
+            await convex.mutation(api.system.updateConversationTitle, {
+              internalKey,
+              conversationId: conversationId as Id<"conversations">,
+              title,
+            });
+          }
+        } catch {
+          // 标题只是锦上添花，失败静默
+        }
+      })();
+    }
+
+    const tools = createProjectTools({
+      internalKey,
+      projectId: projectId as Id<"projects">,
+    });
+
+    const result = streamText({
+      model,
+      system: CODING_AGENT_SYSTEM_PROMPT,
+      messages,
+      tools,
+      stopWhen: stepCountIs(20),
+      maxOutputTokens: 4096,
+      temperature: 0.2,
+      abortSignal: request.signal,
+    });
+
+    const encoder = new TextEncoder();
+
+    // 流式内容按 700ms 节流写库：既让刷新/切页后能看到进度，
+    // 又不会每个 token 都打一次 Convex mutation。
+    let persistQueue: Promise<unknown> = Promise.resolve();
+    const persist = (
+      content: string,
+      status: "processing" | "completed" | "cancelled"
+    ) => {
+      persistQueue = persistQueue
+        .then(() =>
+          convex.mutation(api.system.updateMessageContent, {
+            internalKey,
+            messageId: assistantMessageId,
+            content,
+            status,
+          })
+        )
+        .catch(() => undefined);
+      return persistQueue;
+    };
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let text = "";
+        let toolResultCount = 0;
+        let lastPersistedAt = 0;
+        let finished = false;
+
+        const send = (event: StreamEvent) => {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify(event)}\n\n`)
+          );
+        };
+
+        try {
+          for await (const part of result.fullStream) {
+            switch (part.type) {
+              case "text-delta": {
+                text += part.text;
+                send({ type: "text", delta: part.text });
+
+                if (Date.now() - lastPersistedAt > 700) {
+                  lastPersistedAt = Date.now();
+                  await persist(text, "processing");
+                }
+                break;
+              }
+              case "tool-call": {
+                send({
+                  type: "tool",
+                  name: part.toolName,
+                  status: "start",
+                });
+                break;
+              }
+              case "tool-result": {
+                toolResultCount += 1;
+                send({
+                  type: "tool",
+                  name: part.toolName,
+                  status: "done",
+                });
+                break;
+              }
+              case "tool-error": {
+                send({
+                  type: "tool",
+                  name: part.toolName,
+                  status: "error",
+                });
+                break;
+              }
+              case "error": {
+                send({
+                  type: "error",
+                  message:
+                    part.error instanceof Error
+                      ? part.error.message
+                      : "模型调用失败",
+                });
+                break;
+              }
+              default:
+                break;
+            }
+          }
+
+          // 模型只调工具、没写总结时，补一句可见的收尾，避免出现空气泡
+          const finalText =
+            text.trim() ||
+            (toolResultCount > 0
+              ? `已完成 ${toolResultCount} 个文件操作。`
+              : "模型没有返回内容，请重试。");
+
+          if (!text.trim()) {
+            send({ type: "text", delta: finalText });
+          }
+
+          await persist(
+            finalText,
+            request.signal.aborted ? "cancelled" : "completed"
+          );
+          finished = true;
+          send({ type: "done", messageId: assistantMessageId });
+        } catch (error) {
+          const aborted = request.signal.aborted;
+          const fallback = aborted
+            ? text
+            : text || "生成失败，请稍后重试。";
+
+          await persist(fallback, aborted ? "cancelled" : "completed");
+
+          if (!aborted && !finished) {
+            send({
+              type: "error",
+              message:
+                error instanceof Error ? error.message : "生成失败，请稍后重试。",
+            });
+            send({ type: "done", messageId: assistantMessageId });
+          }
+        } finally {
+          controller.close();
+        }
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      },
+    });
+  } catch (error) {
+    console.error("API/chat error:", error);
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 }
+    );
+  }
+}

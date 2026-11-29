@@ -6,20 +6,23 @@ export default defineSchema({
     name: v.string(),
     ownerId: v.string(),
     updatedAt: v.number(),
+    // ── legacy：旧版 GitHub 导入导出 / WebContainer 设置留下的字段 ──
+    // 新代码不再读写，但保留在 schema 里，避免已存在的旧文档在 patch 时
+    // 因“多出字段”而校验失败。确认没有旧数据后可以再删。
     importStatus: v.optional(
       v.union(
         v.literal("importing"),
         v.literal("completed"),
-        v.literal("failed"),
-      ),
+        v.literal("failed")
+      )
     ),
     exportStatus: v.optional(
       v.union(
         v.literal("exporting"),
         v.literal("completed"),
         v.literal("failed"),
-        v.literal("cancelled"),
-      ),
+        v.literal("cancelled")
+      )
     ),
     exportRepoUrl: v.optional(v.string()),
     settings: v.optional(

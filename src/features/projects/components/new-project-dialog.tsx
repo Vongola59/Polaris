@@ -12,16 +12,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 
-import {
-  PromptInput,
-  PromptInputBody,
-  PromptInputFooter,
-  PromptInputSubmit,
-  PromptInputTextarea,
-  PromptInputTools,
-  type PromptInputMessage,
-} from "@/components/ai-elements/prompt-input";
+import { INITIAL_PROMPT_STORAGE_KEY } from "@/features/conversations/constants";
 
 import { Id } from "../../../../convex/_generated/dataModel";
 
@@ -38,19 +32,28 @@ export const NewProjectDialog = ({
   const [input, setInput] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = async (message: PromptInputMessage) => {
-    if (!message.text) return;
+  const handleSubmit = async () => {
+    const prompt = input.trim();
+    if (!prompt || isSubmitting) return;
 
     setIsSubmitting(true);
 
     try {
-      const { projectId } = await ky
+      const { projectId, conversationId } = await ky
         .post("/api/projects/create-with-prompt", {
-          json: { prompt: message.text.trim() },
+          json: { prompt },
         })
-        .json<{ projectId: Id<"projects"> }>();
+        .json<{
+          projectId: Id<"projects">;
+          conversationId: Id<"conversations">;
+        }>();
 
-      toast.success("Project created");
+      // 项目页侧栏读到后会自动发送这条 prompt
+      sessionStorage.setItem(
+        INITIAL_PROMPT_STORAGE_KEY,
+        JSON.stringify({ projectId, conversationId, prompt })
+      );
+
       onOpenChange(false);
       setInput("");
       router.push(`/projects/${projectId}`);
@@ -63,30 +66,38 @@ export const NewProjectDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent 
-        showCloseButton={false}
-        className="sm:max-w-lg p-0"
-      >
-        <DialogHeader className="hidden">
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
           <DialogTitle>What do you want to build?</DialogTitle>
           <DialogDescription>
-            Describe your project and AI will help you create it.
+            Describe the project, Polaris will create the files for you.
           </DialogDescription>
         </DialogHeader>
-        <PromptInput onSubmit={handleSubmit} className="border-none!">
-          <PromptInputBody>
-            <PromptInputTextarea
-              placeholder="Ask Polaris to build..."
-              onChange={(e) => setInput(e.target.value)}
-              value={input}
-              disabled={isSubmitting}
-            />
-          </PromptInputBody>
-          <PromptInputFooter>
-             <PromptInputTools />
-             <PromptInputSubmit disabled={!input || isSubmitting} />
-          </PromptInputFooter>
-        </PromptInput>
+
+        <Textarea
+          autoFocus
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              void handleSubmit();
+            }
+          }}
+          placeholder="Ask Polaris to build..."
+          rows={4}
+          disabled={isSubmitting}
+          className="resize-none"
+        />
+
+        <div className="flex justify-end">
+          <Button
+            onClick={() => void handleSubmit()}
+            disabled={!input.trim() || isSubmitting}
+          >
+            {isSubmitting ? "Creating..." : "Create project"}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );

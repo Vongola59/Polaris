@@ -110,6 +110,52 @@ const TreeInternal = ({
     setCreating(type);
   }, []);
 
+  // 所有 Hook 必须在任何 early return 之前调用。
+  // 之前文件分支里的 useCallback 写在 `if (isRenaming) return` 之后，
+  // 重命名一次就会改变 Hook 数量，React 会直接抛错。
+  const handleDeleteFile = useCallback(() => {
+    closeTab(item._id);
+    deleteFile({ id: item._id });
+  }, [closeTab, deleteFile, item._id]);
+
+  const handleOpenFile = useCallback(() => {
+    openFile(item._id, { pinned: false });
+  }, [openFile, item._id]);
+
+  const handlePinFile = useCallback(() => {
+    openFile(item._id, { pinned: true });
+  }, [openFile, item._id]);
+
+  const handleOpenRename = useCallback(() => {
+    setIsRenaming(true);
+  }, []);
+
+  const folderRender = useMemo(
+    () => (
+      <>
+        <div className="flex items-center gap-0.5">
+          <ChevronRightIcon
+            className={cn(
+              "size-4 shrink-0 text-muted-foreground",
+              isOpen && "rotate-90"
+            )}
+          />
+          <FolderIcon folderName={item.name} className="size-4" />
+        </div>
+        <span className="truncate text-sm">{item.name}</span>
+      </>
+    ),
+    [isOpen, item.name]
+  );
+
+  const handleToggleOpen = useCallback(() => {
+    setIsOpen((value) => !value);
+  }, []);
+
+  const handleDeleteFolder = useCallback(() => {
+    deleteFile({ id: item._id });
+  }, [deleteFile, item._id]);
+
   if (item.type === "file") {
     const fileName = item.name;
     const isActive = activeTabId === item._id;
@@ -126,23 +172,6 @@ const TreeInternal = ({
       );
     }
 
-    const handleDeleteFile = useCallback(() => {
-      closeTab(item._id);
-      deleteFile({ id: item._id });
-    }, [closeTab, deleteFile, item._id]);
-
-    const handleOpenFile = useCallback(() => {
-      openFile(item._id, { pinned: false });
-    }, [openFile, item._id]);
-
-    const handlePinFile = useCallback(() => {
-      openFile(item._id, { pinned: true });
-    }, [openFile, item._id]);
-
-    const handleOpenRename = useCallback(() => {
-      setIsRenaming(true);
-    }, []);
-
     return (
       <TreeItemWrapper
         item={item}
@@ -158,33 +187,6 @@ const TreeInternal = ({
       </TreeItemWrapper>
     );
   }
-
-  const folderRender = useMemo(() => (
-    <>
-      <div className="flex items-center gap-0.5">
-        <ChevronRightIcon
-          className={cn(
-            "size-4 shrink-0 text-muted-foreground",
-            isOpen && "rotate-90"
-          )}
-        />
-        <FolderIcon folderName={item.name} className="size-4" />
-      </div>
-      <span className="truncate text-sm">{item.name}</span>
-    </>
-  ), [isOpen, item.name]);
-
-  const handleToggleOpen = useCallback(() => {
-    setIsOpen((value) => !value);
-  }, []);
-
-  const handleOpenRename = useCallback(() => {
-    setIsRenaming(true);
-  }, []);
-
-  const handleDeleteFolder = useCallback(() => {
-    deleteFile({ id: item._id });
-  }, [deleteFile, item._id]);
 
   if (creating) {
     return (

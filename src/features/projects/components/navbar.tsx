@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useState } from "react";
-import { CloudCheckIcon, LoaderIcon } from "lucide-react";
+import { CloudCheckIcon } from "lucide-react";
 import { UserButton } from "@clerk/nextjs";
 import { Poppins } from "next/font/google";
 import { formatDistanceToNow } from "date-fns";
@@ -122,29 +122,20 @@ export const Navbar = ({
             </BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
-        {project?.importStatus === "importing" ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <LoaderIcon className="size-4 text-muted-foreground animate-spin" />
-            </TooltipTrigger>
-            <TooltipContent>Importing...</TooltipContent>
-          </Tooltip>
-        ) : (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <CloudCheckIcon className="size-4 text-muted-foreground" />
-            </TooltipTrigger>
-            <TooltipContent>
-              Saved{" "}
-              {project?.updatedAt
-                ? formatDistanceToNow(
-                  project.updatedAt,
-                  { addSuffix: true, }
-                )
-                : "Loading..."}
-            </TooltipContent>
-          </Tooltip>
-        )}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <CloudCheckIcon className="size-4 text-muted-foreground" />
+          </TooltipTrigger>
+          <TooltipContent>
+            Saved{" "}
+            {project?.updatedAt
+              ? formatDistanceToNow(
+                project.updatedAt,
+                { addSuffix: true, }
+              )
+              : "Loading..."}
+          </TooltipContent>
+        </Tooltip>
       </div>
       <div className="flex items-center gap-2">
         <UserButton />

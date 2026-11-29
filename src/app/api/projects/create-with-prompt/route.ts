@@ -9,8 +9,6 @@ import {
 } from "unique-names-generator";
 
 import { DEFAULT_CONVERSATION_TITLE } from "@/features/conversations/constants";
-
-import { inngest } from "@/inngest/client";
 import { convex } from "@/lib/convex-client";
 
 import { api } from "../../../../../convex/_generated/api";
@@ -19,6 +17,14 @@ const requestSchema = z.object({
   prompt: z.string().min(1),
 });
 
+/**
+ * 只负责「建项目 + 建会话」，不在这里跑 AI。
+ *
+ * 真正的第一条消息由项目页的聊天侧栏发送：
+ * 路由返回后前端跳转，侧栏从 sessionStorage 取出 prompt 并走
+ * 与普通消息完全相同的流式链路。这样只有一条 AI 入口，
+ * 不需要为“新建项目”维护第二套 Agent 调用。
+ */
 export async function POST(request: Request) {
   const { userId } = await auth();
 
@@ -36,16 +42,21 @@ export async function POST(request: Request) {
   }
 
   const body = await request.json();
-  const { prompt } = requestSchema.parse(body);
+  const parsed = requestSchema.safeParse(body);
 
-  // Generate a random project name
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0].message },
+      { status: 400 }
+    );
+  }
+
   const projectName = uniqueNamesGenerator({
     dictionaries: [adjectives, animals, colors],
     separator: "-",
     length: 3,
   });
 
-  // Create project and conversation together
   const { projectId, conversationId } = await convex.mutation(
     api.system.createProjectWithConversation,
     {
@@ -53,41 +64,8 @@ export async function POST(request: Request) {
       projectName,
       conversationTitle: DEFAULT_CONVERSATION_TITLE,
       ownerId: userId,
-    },
+    }
   );
 
-  // Create user message
-  await convex.mutation(api.system.createMessage, {
-    internalKey,
-    conversationId,
-    projectId,
-    role: "user",
-    content: prompt,
-  });
-
-  // Create assistant message placeholder with processing status
-  const assistantMessageId = await convex.mutation(
-    api.system.createMessage,
-    {
-      internalKey,
-      conversationId,
-      projectId,
-      role: "assistant",
-      content: "",
-      status: "processing",
-    },
-  );
-
-  // Trigger Inngest to process the message
-  await inngest.send({
-    name: "message/sent",
-    data: {
-      messageId: assistantMessageId,
-      conversationId,
-      projectId,
-      message: prompt,
-    },
-  });
-
-  return NextResponse.json({ projectId });
-};
+  return NextResponse.json({ projectId, conversationId });
+}

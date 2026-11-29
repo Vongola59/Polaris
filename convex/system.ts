@@ -66,13 +66,22 @@ export const updateMessageContent = mutation({
     internalKey: v.string(),
     messageId: v.id("messages"),
     content: v.string(),
+    // 流式写入时传 "processing"，结束时传 "completed"，中断时传 "cancelled"。
+    // 不传则保持旧行为（完成），兼容性更好。
+    status: v.optional(
+      v.union(
+        v.literal("processing"),
+        v.literal("completed"),
+        v.literal("cancelled")
+      )
+    ),
   },
   handler: async (ctx, args) => {
     validateInternalKey(args.internalKey);
 
     await ctx.db.patch(args.messageId, {
       content: args.content,
-      status: "completed" as const,
+      status: args.status ?? ("completed" as const),
     });
   },
 });
@@ -533,98 +542,6 @@ export const createBinaryFile = mutation({
     });
     
     return fileId;
-  },
-});
-
-export const updateImportStatus = mutation({
-  args: {
-    internalKey: v.string(),
-    projectId: v.id("projects"),
-    status: v.optional(
-      v.union(
-        v.literal("importing"),
-        v.literal("completed"),
-        v.literal("failed")
-      )
-    ),
-  },
-  handler: async (ctx, args) => {
-    validateInternalKey(args.internalKey);
-
-    await ctx.db.patch("projects", args.projectId, {
-      importStatus: args.status,
-      updatedAt: Date.now(),
-    });
-  },
-});
-
-export const updateExportStatus = mutation({
-  args: {
-    internalKey: v.string(),
-    projectId: v.id("projects"),
-    status: v.optional(
-      v.union(
-        v.literal("exporting"),
-        v.literal("completed"),
-        v.literal("failed"),
-        v.literal("cancelled")
-      )
-    ),
-    repoUrl: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    validateInternalKey(args.internalKey);
-
-    await ctx.db.patch("projects", args.projectId, {
-      exportStatus: args.status,
-      exportRepoUrl: args.repoUrl,
-      updatedAt: Date.now(),
-    });
-  },
-});
-
-export const getProjectFilesWithUrls = query({
-  args: {
-    internalKey: v.string(),
-    projectId: v.id("projects"),
-  },
-  handler: async (ctx, args) => {
-    validateInternalKey(args.internalKey);
-
-    const files = await ctx.db
-      .query("files")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-
-    return await Promise.all(
-      files.map(async (file) => {
-        if (file.storageId) {
-          const url = await ctx.storage.getUrl(file.storageId);
-          return { ...file, storageUrl: url };
-        }
-        return { ...file, storageUrl: null };
-      })
-    );
-  },
-});
-
-export const createProject = mutation({
-  args: {
-    internalKey: v.string(),
-    name: v.string(),
-    ownerId: v.string(),
-  },
-  handler: async (ctx, args) => {
-    validateInternalKey(args.internalKey);
-
-    const projectId = await ctx.db.insert("projects", {
-      name: args.name,
-      ownerId: args.ownerId,
-      updatedAt: Date.now(),
-      importStatus: "importing",
-    });
-
-    return projectId;
   },
 });
 

@@ -2,9 +2,6 @@ import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { bailianChatCompletion } from "@/lib/ai";
 
-import { firecrawl } from "@/lib/firecrawl";
-
-const URL_REGEX = /https?:\/\/[^\s)>\]]+/g;
 
 const QUICK_EDIT_PROMPT = `You are a code editing assistant. Edit the selected code based on the user's instruction.
 
@@ -16,8 +13,6 @@ const QUICK_EDIT_PROMPT = `You are a code editing assistant. Edit the selected c
 {fullCode}
 </full_code_context>
 </context>
-
-{documentation}
 
 <instruction>
 {instruction}
@@ -56,40 +51,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const urls: string[] = instruction.match(URL_REGEX) || [];
-    let documentationContext = "";
-
-    if (urls.length > 0) {
-      const scrapedResults = await Promise.all(
-        urls.map(async (url) => {
-          try {
-            const result = await firecrawl.scrape(url, {
-              formats: ["markdown"],
-            });
-
-            if (result.markdown) {
-              return `<doc url="${url}">\n${result.markdown}\n</doc>`;
-            }
-
-            return null;
-          } catch {
-            return null;
-          }
-        })
-      );
-
-      const validResults = scrapedResults.filter(Boolean);
-
-      if (validResults.length > 0) {
-        documentationContext = `<documentation>\n${validResults.join("\n\n")}\n</documentation>`;
-      }
-    }
-
     const prompt = QUICK_EDIT_PROMPT
       .replace("{selectedCode}", selectedCode)
       .replace("{fullCode}", fullCode || "")
-      .replace("{instruction}", instruction)
-      .replace("{documentation}", documentationContext);
+      .replace("{instruction}", instruction);
 
     const text = await bailianChatCompletion(
       `${prompt}\n\nPlease respond with ONLY the edited code as a JSON object with the structure {"editedCode": "your edited code here"}. Do not include any other text.`

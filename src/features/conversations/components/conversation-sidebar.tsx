@@ -1,34 +1,16 @@
-import ky from "ky";
-import { toast } from "sonner";
-import { useState } from "react";
-import { 
-  CopyIcon, 
-  HistoryIcon, 
-  LoaderIcon, 
-  PlusIcon
-} from "lucide-react";
+"use client";
 
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Conversation,
-  ConversationContent,
-  ConversationScrollButton,
-} from "@/components/ai-elements/conversation";
-import {
-  Message,
-  MessageContent,
-  MessageResponse,
-  MessageActions,
-  MessageAction,
-} from "@/components/ai-elements/message";
-import {
-  PromptInput,
-  PromptInputBody,
-  PromptInputFooter,
-  PromptInputSubmit,
-  PromptInputTextarea,
-  PromptInputTools,
-  type PromptInputMessage,
-} from "@/components/ai-elements/prompt-input";
+  ArrowUpIcon,
+  CheckIcon,
+  HistoryIcon,
+  Loader2Icon,
+  PlusIcon,
+  SquareIcon,
+  XIcon,
+} from "lucide-react";
+import { toast } from "sonner";
 
 import {
   useConversation,
@@ -36,27 +18,39 @@ import {
   useCreateConversation,
   useMessages,
 } from "../hooks/use-conversations";
+import { useChatStream } from "../hooks/use-chat-stream";
+import { ChatMessage } from "./chat-message";
 
 import { Id } from "../../../../convex/_generated/dataModel";
-import { DEFAULT_CONVERSATION_TITLE } from "../constants";
+import {
+  DEFAULT_CONVERSATION_TITLE,
+  INITIAL_PROMPT_STORAGE_KEY,
+} from "../constants";
 import { PastConversationsDialog } from "./past-conversations-dialog";
+
+const TOOL_LABELS: Record<string, string> = {
+  listFiles: "查看文件结构",
+  readFiles: "读取文件",
+  createFiles: "创建文件",
+  createFolder: "创建文件夹",
+  updateFile: "修改文件",
+  renameFile: "重命名文件",
+  deleteFiles: "删除文件",
+};
+
+const getToolLabel = (name: string) => TOOL_LABELS[name] ?? name;
 
 interface ConversationSidebarProps {
   projectId: Id<"projects">;
-};
+}
 
-export const ConversationSidebar = ({
-  projectId,
-}: ConversationSidebarProps) => {
+export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => {
   const [input, setInput] = useState("");
-  const [
-    selectedConversationId,
-    setSelectedConversationId,
-  ] = useState<Id<"conversations"> | null>(null);
-  const [
-    pastConversationsOpen,
-    setPastConversationsOpen
-  ] = useState(false);
+  const [selectedConversationId, setSelectedConversationId] =
+    useState<Id<"conversations"> | null>(null);
+  const [pastConversationsOpen, setPastConversationsOpen] = useState(false);
+
+  const bottomRef = useRef<HTMLDivElement>(null);
 
   const createConversation = useCreateConversation();
   const conversations = useConversations(projectId);
@@ -67,158 +61,232 @@ export const ConversationSidebar = ({
   const activeConversation = useConversation(activeConversationId);
   const conversationMessages = useMessages(activeConversationId);
 
-  // Check if any message is currently processing
-  const isProcessing = conversationMessages?.some(
-    (msg) => msg.status === "processing"
-  );
+  const stream = useChatStream();
 
-  const handleCancel = async () => {
-    try {
-      await ky.post("/api/messages/cancel", {
-        json: { projectId },
-      });
-    } catch {
-      toast.error("Unable to cancel request");
-    }
-  };
+  const isProcessing =
+    stream.isStreaming ||
+    !!conversationMessages?.some((message) => message.status === "processing");
 
-  const handleCreateConversation = async () => {
+  // 新消息 / 流式 token 到达时贴底
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [stream.text, conversationMessages?.length, activeConversationId]);
+
+  const handleCreateConversation = useCallback(async () => {
+    stream.stop();
+    stream.reset();
+
     try {
-      const newConversationId = await createConversation({
+      const conversationId = await createConversation({
         projectId,
         title: DEFAULT_CONVERSATION_TITLE,
       });
-      setSelectedConversationId(newConversationId);
-      return newConversationId;
+      setSelectedConversationId(conversationId);
+      return conversationId;
     } catch {
-      toast.error("Unable to create new conversation");
+      toast.error("无法新建对话");
       return null;
     }
-  };
+  }, [createConversation, projectId, stream]);
 
-  const handleSubmit = async (message: PromptInputMessage) => {
-    // If processing and no new message, this is just a stop function
-    if (isProcessing && !message.text) {
-      await handleCancel()
-      setInput("");
-      return;
-    }
+  const handleSelectConversation = useCallback(
+    (conversationId: Id<"conversations">) => {
+      stream.stop();
+      stream.reset();
+      setSelectedConversationId(conversationId);
+    },
+    [stream]
+  );
+
+  const handleSubmit = useCallback(async () => {
+    const message = input.trim();
+    if (!message || stream.isStreaming) return;
 
     let conversationId = activeConversationId;
 
     if (!conversationId) {
       conversationId = await handleCreateConversation();
-      if (!conversationId) {
-        return;
-      }
-    }
-
-    // Trigger Inngest function via API
-    try {
-      await ky.post("/api/messages", {
-        json: {
-          conversationId,
-          message: message.text,
-        },
-      });
-    } catch {
-      toast.error("Message failed to send");
+      if (!conversationId) return;
     }
 
     setInput("");
-  }
+    await stream.send({ conversationId, projectId, message });
+  }, [
+    input,
+    activeConversationId,
+    handleCreateConversation,
+    projectId,
+    stream,
+  ]);
 
- return (
+  // 「用一句话新建项目」跳转过来后，自动发第一条消息
+  useEffect(() => {
+    const raw = sessionStorage.getItem(INITIAL_PROMPT_STORAGE_KEY);
+    if (!raw) return;
+
+    try {
+      const data = JSON.parse(raw) as {
+        projectId: string;
+        conversationId: Id<"conversations">;
+        prompt: string;
+      };
+
+      if (data.projectId !== projectId) return;
+
+      sessionStorage.removeItem(INITIAL_PROMPT_STORAGE_KEY);
+      // 从 sessionStorage 同步一次外部状态，属于 mount 时的一次性同步
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelectedConversationId(data.conversationId);
+      void stream.send({
+        conversationId: data.conversationId,
+        projectId,
+        message: data.prompt,
+      });
+    } catch {
+      sessionStorage.removeItem(INITIAL_PROMPT_STORAGE_KEY);
+    }
+    // 只在挂载 / 项目切换时尝试一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  return (
     <>
       <PastConversationsDialog
         projectId={projectId}
         open={pastConversationsOpen}
         onOpenChange={setPastConversationsOpen}
-        onSelect={setSelectedConversationId}
+        onSelect={handleSelectConversation}
       />
-      <div className="flex flex-col h-full bg-sidebar">
-        <div className="h-8.75 flex items-center justify-between border-b">
-          <div className="text-sm truncate pl-3">
+
+      <div className="flex h-full flex-col bg-sidebar">
+        <div className="flex h-8.75 items-center justify-between border-b">
+          <div className="truncate pl-3 text-sm">
             {activeConversation?.title ?? "New conversation"}
           </div>
-          <div className="flex items-center px-1 gap-1">
+          <div className="flex items-center gap-1 px-1">
             <button
-              className="h-full w-8 h-8 flex items-center justify-center"
+              className="flex size-8 items-center justify-center"
               onClick={() => setPastConversationsOpen(true)}
+              title="历史对话"
             >
               <HistoryIcon className="size-3.5" />
             </button>
             <button
-              className="h-full w-8 h-8 flex items-center justify-center"
-              onClick={handleCreateConversation}
+              className="flex size-8 items-center justify-center"
+              onClick={() => void handleCreateConversation()}
+              title="新建对话"
             >
               <PlusIcon className="size-3.5" />
             </button>
           </div>
         </div>
-        <Conversation className="flex-1">
-          <ConversationContent>
-            {conversationMessages?.map((message, messageIndex) => (
-              <Message
-                key={message._id}
-                from={message.role}
-              >
-                <MessageContent>
-                  {message.status === "processing" ? (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <LoaderIcon className="size-4 animate-spin" />
-                      <span>Thinking...</span>
+
+        <div className="flex-1 overflow-y-auto p-3">
+          <div className="flex flex-col gap-3">
+            {conversationMessages
+              ?.filter(
+                (message) =>
+                  !(message.status === "processing" && stream.isStreaming)
+              )
+              .map((message) => {
+                if (message.status === "cancelled") {
+                  return (
+                    <div
+                      key={message._id}
+                      className="text-sm italic text-muted-foreground"
+                    >
+                      请求已取消
                     </div>
-                  ) : message.status === "cancelled" ? (
-                    <span className="text-muted-foreground italic w-80">
-                      Request cancelled
-                    </span>
-                  ) : (
-                    <MessageResponse>{message.content}</MessageResponse>
-                  )}
-                </MessageContent>
-                {message.role === "assistant" &&
-                  message.status === "completed" &&
-                  messageIndex === (conversationMessages?.length ?? 0) - 1 && (
-                    <MessageActions>
-                      <MessageAction
-                        onClick={() => {
-                          navigator.clipboard.writeText(message.content)
-                        }}
-                        label="Copy"
-                      >
-                        <CopyIcon className="size-3" />
-                      </MessageAction>
-                    </MessageActions>
-                  )
+                  );
                 }
-              </Message>
-            ))}
-          </ConversationContent>
-          <ConversationScrollButton />
-        </Conversation>
-        <div className="p-3">
-          <PromptInput
-            onSubmit={handleSubmit}
-            className="mt-2"
-          >
-            <PromptInputBody>
-              <PromptInputTextarea
-                placeholder="Ask Polaris anything..."
-                onChange={(e) => setInput(e.target.value)}
-                value={input}
-                disabled={isProcessing}
+
+                return (
+                  <ChatMessage
+                    key={message._id}
+                    role={message.role}
+                    content={message.content}
+                    streaming={message.status === "processing"}
+                  />
+                );
+              })}
+
+            {stream.isStreaming && (
+              <ChatMessage
+                role="assistant"
+                content={stream.text}
+                streaming
               />
-            </PromptInputBody>
-            <PromptInputFooter>
-              <PromptInputTools />
-              <PromptInputSubmit
-                disabled={isProcessing ? false : !input}
-                status={isProcessing ? "streaming" : undefined}
-                variant="default"
-              />
-            </PromptInputFooter>
-          </PromptInput>
+            )}
+
+            {stream.tool && stream.isStreaming && (
+              <div className="flex items-center gap-1.5 pl-8 text-xs text-muted-foreground">
+                {stream.tool.status === "start" ? (
+                  <Loader2Icon className="size-3 animate-spin" />
+                ) : stream.tool.status === "done" ? (
+                  <CheckIcon className="size-3 text-emerald-500" />
+                ) : (
+                  <XIcon className="size-3 text-destructive" />
+                )}
+                <span>{getToolLabel(stream.tool.name)}</span>
+              </div>
+            )}
+
+            {stream.error && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {stream.error}
+              </div>
+            )}
+
+            {!conversationMessages?.length && !stream.isStreaming && (
+              <p className="px-1 pt-6 text-center text-xs text-muted-foreground">
+                描述你想改的代码，AI 会读取文件并给出修改。
+              </p>
+            )}
+
+            <div ref={bottomRef} />
+          </div>
+        </div>
+
+        <div className="border-t p-3">
+          <div className="flex items-end gap-2 rounded-lg border bg-background p-2">
+            <textarea
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void handleSubmit();
+                }
+              }}
+              placeholder="Ask Polaris anything..."
+              rows={2}
+              disabled={stream.isStreaming}
+              className="max-h-40 min-h-12 flex-1 resize-none bg-transparent px-1 py-1 text-sm outline-none disabled:opacity-60"
+            />
+
+            {stream.isStreaming ? (
+              <button
+                onClick={stream.stop}
+                className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background hover:bg-accent"
+                title="停止生成"
+              >
+                <SquareIcon className="size-3.5" />
+              </button>
+            ) : (
+              <button
+                onClick={() => void handleSubmit()}
+                disabled={!input.trim()}
+                className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground disabled:opacity-40"
+                title="发送"
+              >
+                <ArrowUpIcon className="size-4" />
+              </button>
+            )}
+          </div>
+
+          <p className="mt-1.5 px-1 text-[10px] text-muted-foreground">
+            {isProcessing ? "生成中，可随时停止" : "Enter 发送 · Shift+Enter 换行"}
+          </p>
         </div>
       </div>
     </>

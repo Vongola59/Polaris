@@ -1,6 +1,5 @@
 import { useRouter } from "next/navigation";
-import { FaGithub } from "react-icons/fa";
-import { AlertCircleIcon, GlobeIcon, Loader2Icon } from "lucide-react";
+import { GlobeIcon } from "lucide-react";
 
 import {
   CommandDialog,
@@ -12,30 +11,15 @@ import {
 } from "@/components/ui/command";
 
 import { useProjects } from "../hooks/use-projects";
-import { Doc } from "../../../../convex/_generated/dataModel";
 
 interface ProjectsCommandDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 };
 
-const getProjectIcon = (project: Doc<"projects">) => {
-  if (project.importStatus === "completed") {
-    return <FaGithub className="size-4 text-muted-foreground" />
-  }
-
-  if (project.importStatus === "failed") {
-    return <AlertCircleIcon className="size-4 text-muted-foreground" />;
-  }
-
-  if (project.importStatus === "importing") {
-    return (
-      <Loader2Icon className="size-4 text-muted-foreground animate-spin" />
-    );
-  }
-
-  return <GlobeIcon className="size-4 text-muted-foreground" />;
-}
+const getProjectIcon = () => (
+  <GlobeIcon className="size-4 text-muted-foreground" />
+);
 
 export const ProjectsCommandDialog = ({
   open,
@@ -66,7 +50,7 @@ export const ProjectsCommandDialog = ({
               value={`${project.name}-${project._id}`}
               onSelect={() => handleSelect(project._id)}
             >
-              {getProjectIcon(project)}
+              {getProjectIcon()}
               <span>{project.name}</span>
             </CommandItem>
           ))}

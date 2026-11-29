@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import { SparkleIcon } from "lucide-react";
-import { FaGithub } from "react-icons/fa";
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
@@ -11,12 +10,10 @@ import { Badge } from "@/components/ui/badge";
 
 import { ProjectsList } from "./projects-list";
 import { ProjectsCommandDialog } from "./projects-command-dialog";
-import { ImportGithubDialog } from "./import-github-dialog";
 import { NewProjectDialog } from "./new-project-dialog";
 
 export const ProjectsView = () => {
   const [commandDialogOpen, setCommandDialogOpen] = useState(false);
-  const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [newProjectDialogOpen, setNewProjectDialogOpen] = useState(false);
 
   useEffect(() => {
@@ -25,10 +22,6 @@ export const ProjectsView = () => {
         if (e.key === "k") {
           e.preventDefault();
           setCommandDialogOpen(true);
-        }
-        if (e.key === "i") {
-          e.preventDefault();
-          setImportDialogOpen(true);
         }
         if (e.key === "j") {
           e.preventDefault();
@@ -47,10 +40,6 @@ export const ProjectsView = () => {
       <ProjectsCommandDialog
         open={commandDialogOpen}
         onOpenChange={setCommandDialogOpen}
-      />
-      <ImportGithubDialog
-        open={importDialogOpen}
-        onOpenChange={setImportDialogOpen}
       />
       <NewProjectDialog
         open={newProjectDialogOpen}
@@ -76,7 +65,7 @@ export const ProjectsView = () => {
             </div>
           </div>
           <div className="flex flex-col gap-4 md:gap-6 w-full">
-            <div className="grid grid-cols-2 gap-3 md:gap-6">
+            <div className="grid grid-cols-1 gap-3 md:gap-6">
               <Button
                 variant="highlight"
                 onClick={() => setNewProjectDialogOpen(true)}
@@ -91,23 +80,6 @@ export const ProjectsView = () => {
                 <div>
                   <span className="text-sm md:text-lg font-medium">
                     New Project
-                  </span>
-                </div>
-              </Button>
-              <Button
-              variant="secondary"
-                onClick={() => setImportDialogOpen(true)}
-                className="h-24 md:h-32 items-start justify-start p-4 md:p-6 bg-background border-2 border-b-4 active:border-b-2 flex flex-col gap-4 md:gap-8 rounded-lg md:rounded-xl shadow-lg active:translate-y-0.5 transition-all"
-              >
-                <div className="flex items-center justify-between w-full">
-                  <FaGithub className="size-4 md:size-6" />
-                  <Badge className="bg-accent border font-mono text-[10px] md:text-xs">
-                    ⌘ I
-                  </Badge>
-                </div>
-                <div>
-                  <span className="text-sm md:text-lg font-medium">
-                    Import Repo
                   </span>
                 </div>
               </Button>

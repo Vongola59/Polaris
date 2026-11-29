@@ -1,26 +1,27 @@
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
-import NextError from "next/error";
-import { useEffect } from "react";
-
 export default function GlobalError({
-  error,
+  reset,
 }: {
   error: Error & { digest?: string };
+  reset: () => void;
 }) {
-  useEffect(() => {
-    Sentry.captureException(error);
-  }, [error]);
-
   return (
     <html lang="en">
       <body>
-        {/* `NextError` is the default Next.js error page component. Its type
-        definition requires a `statusCode` prop. However, since the App Router
-        does not expose status codes for errors, we simply pass 0 to render a
-        generic error message. */}
-        <NextError statusCode={0} />
+        <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-8">
+          <h1 className="text-lg font-medium">Something went wrong</h1>
+          <p className="max-w-md text-center text-sm text-muted-foreground">
+            An unexpected error occurred. You can try again, or go back to the
+            projects page.
+          </p>
+          <button
+            onClick={() => reset()}
+            className="rounded-md border px-3 py-1.5 text-sm hover:bg-accent"
+          >
+            Try again
+          </button>
+        </div>
       </body>
     </html>
   );

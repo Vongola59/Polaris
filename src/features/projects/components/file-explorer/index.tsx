@@ -133,3 +133,5 @@ export const FileExplorer = memo(({
     </div>
   )
 })
+
+FileExplorer.displayName = "FileExplorer";
