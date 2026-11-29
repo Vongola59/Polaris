@@ -19,7 +19,7 @@ const DEBOUNCE_MS = 1500;
 const MAX_REMEMBERED_SAVES = 3;
 
 export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
-  const { activeTabId, openFile } = useEditor(projectId);
+  const { activeTabId, openTabs } = useEditor(projectId);
   const activeFile = useFile(activeTabId);
   const projectFiles = useFiles(projectId);
   const updateFile = useUpdateFile();
@@ -41,17 +41,6 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
   const isActiveFileBinary =
     activeFile?.type === "file" && Boolean(activeFile.storageId);
   const isActiveFileText = activeFile?.type === "file" && !activeFile.storageId;
-
-  // 没有打开任何 tab 时自动打开第一个文件：
-  // 否则 AI 刚生成完文件，右侧仍然是一块空白，用户会以为没生成成功。
-  useEffect(() => {
-    if (activeTabId) return;
-
-    const firstFile = projectFiles?.find((file) => file.type === "file");
-    if (firstFile) {
-      openFile(firstFile._id, { pinned: false });
-    }
-  }, [activeTabId, openFile, projectFiles]);
 
   // Cleanup pending debounced updates on unmount or file change
   useEffect(() => {
@@ -90,9 +79,11 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex items-center">
-        <TopNavigation projectId={projectId} />
-      </div>
+      {openTabs.length > 0 && (
+        <div className="flex items-center">
+          <TopNavigation projectId={projectId} />
+        </div>
+      )}
       {activeTabId && <FileBreadcrumbs projectId={projectId} />}
       <div className="flex-1 min-h-0 bg-background">
         {!activeFile && (
@@ -109,7 +100,7 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
                 ? "正在加载文件…"
                 : projectFiles.length === 0
                   ? "还没有文件，让右侧 AI 创建第一个文件"
-                  : "正在打开文件…"}
+                  : "从左侧文件树选择一个文件，或让右侧 AI 创建一个"}
             </p>
           </div>
         )}
