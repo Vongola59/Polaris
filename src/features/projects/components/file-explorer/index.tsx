@@ -95,7 +95,10 @@ export const FileExplorer = memo(({
           <p className="text-xs uppercase line-clamp-1">
             {project?.name ?? "Loading..."}
           </p>
-          <div className="opacity-0 group-hover/project:opacity-100 transition-none duration-0 flex items-center gap-0.5 ml-auto">
+          <div
+            className="opacity-0 group-hover/project:opacity-100 transition-none duration-0 flex items-center gap-0.5 ml-auto"
+            onClick={(event) => event.stopPropagation()}
+          >
             <button
               onClick={handleToggleCreateFile}
               className="w-7 h-5 flex items-center justify-center"
@@ -109,7 +112,11 @@ export const FileExplorer = memo(({
               <FolderPlusIcon className="size-3.5" />
             </button>
             <button
-              onClick={() => setTrashOpen(true)}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setTrashOpen(true);
+              }}
               className="w-7 h-5 flex items-center justify-center"
               title="回收站"
             >
