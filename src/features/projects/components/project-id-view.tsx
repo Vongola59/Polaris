@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useUser } from "@clerk/nextjs";
-import { Group, Panel, Separator } from "react-resizable-panels";
+import { Allotment } from "allotment";
 
 import { EditorView } from "@/features/editor/components/editor-view";
 import {
@@ -16,6 +16,14 @@ import { FileExplorer } from "./file-explorer";
 import { PendingChangesBar } from "./pending-changes-bar";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { Id } from "../../../../convex/_generated/dataModel";
+
+// 和左侧 AI 对话栏用同一套 Allotment：
+// - proportionalLayout 默认开启，窗口缩放时两栏按比例自适应
+// - maxSize 放宽到 1000px，不再被 55% / 800px 卡住
+const MIN_SIDEBAR_WIDTH = 200;
+const MAX_SIDEBAR_WIDTH = 1000;
+const DEFAULT_SIDEBAR_WIDTH = 350;
+const DEFAULT_MAIN_SIZE = 1000;
 
 const WorkspaceMessage = ({
   children,
@@ -106,21 +114,26 @@ export const ProjectIdView = ({ projectId }: { projectId: Id<"projects"> }) => {
       </ErrorBoundary>
 
       <div className="min-h-0 flex-1">
-        <Group orientation="horizontal" className="h-full">
-          <Panel defaultSize={28} minSize={15} maxSize={55} className="min-w-0">
+        <Allotment
+          defaultSizes={[DEFAULT_SIDEBAR_WIDTH, DEFAULT_MAIN_SIZE]}
+        >
+          <Allotment.Pane
+            snap
+            minSize={MIN_SIDEBAR_WIDTH}
+            maxSize={MAX_SIDEBAR_WIDTH}
+            preferredSize={DEFAULT_SIDEBAR_WIDTH}
+          >
             <ErrorBoundary fallback={<PaneError label="文件树" />}>
               <FileExplorer projectId={projectId} />
             </ErrorBoundary>
-          </Panel>
+          </Allotment.Pane>
 
-          <Separator className="w-1 bg-border/60 transition-colors hover:bg-primary/50" />
-
-          <Panel minSize={25} className="min-w-0">
+          <Allotment.Pane>
             <ErrorBoundary fallback={<PaneError label="编辑器" />}>
               <EditorView projectId={projectId} />
             </ErrorBoundary>
-          </Panel>
-        </Group>
+          </Allotment.Pane>
+        </Allotment>
       </div>
     </div>
   );
