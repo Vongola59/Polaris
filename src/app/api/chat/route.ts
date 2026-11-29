@@ -175,6 +175,13 @@ export async function POST(request: Request) {
       projectId: projectId as Id<"projects">,
     });
 
+    // 客户端断开或跑满 120s 都中止，避免一次请求无限占用模型配额。
+    // maxDuration 只在 Vercel 生效，自托管时靠这个 timeout 兜底。
+    const abortSignal = AbortSignal.any([
+      request.signal,
+      AbortSignal.timeout(120_000),
+    ]);
+
     const result = streamText({
       model,
       system: CODING_AGENT_SYSTEM_PROMPT,
@@ -183,7 +190,7 @@ export async function POST(request: Request) {
       stopWhen: stepCountIs(20),
       maxOutputTokens: 4096,
       temperature: 0.2,
-      abortSignal: request.signal,
+      abortSignal,
     });
 
     const encoder = new TextEncoder();
@@ -287,12 +294,12 @@ export async function POST(request: Request) {
 
           await persist(
             finalText,
-            request.signal.aborted ? "cancelled" : "completed"
+            abortSignal.aborted ? "cancelled" : "completed"
           );
           finished = true;
           send({ type: "done", messageId: assistantMessageId });
         } catch (error) {
-          const aborted = request.signal.aborted;
+          const aborted = abortSignal.aborted;
           const fallback = aborted
             ? text
             : text || "生成失败，请稍后重试。";

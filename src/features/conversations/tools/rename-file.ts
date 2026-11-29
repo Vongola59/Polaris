@@ -5,7 +5,7 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-import { validateFilePath, validateFolderPath } from "./path-whitelist";
+import { validateFileRename, validateFolderRename } from "./file-policy";
 
 import type { ToolContext } from "./types";
 
@@ -34,16 +34,18 @@ export const createRenameFileTool = ({ internalKey }: ToolContext) =>
 
       const validation =
         file.type === "file"
-          ? await validateFilePath(
+          ? await validateFileRename({
               internalKey,
+              oldName: file.name,
               newName,
-              file.parentId || undefined
-            )
-          : await validateFolderPath(
+              parentId: file.parentId || undefined,
+            })
+          : await validateFolderRename({
               internalKey,
+              oldName: file.name,
               newName,
-              file.parentId || undefined
-            );
+              parentId: file.parentId || undefined,
+            });
 
       if (!validation.valid) {
         return `Error: ${validation.error}`;

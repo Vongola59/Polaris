@@ -5,7 +5,14 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-import { validateFilePath, type ProtectedDirCache } from "./path-whitelist";
+import {
+  MAX_BATCH_BYTES,
+  MAX_BATCH_FILES,
+  MAX_FILE_BYTES,
+  getByteLength,
+  validateFileCreate,
+  type ProtectedDirCache,
+} from "./file-policy";
 import { validateFileContent, formatValidationResult } from "./validate-code";
 
 import type { ToolContext } from "./types";
@@ -73,16 +80,32 @@ export const createCreateFilesTool = ({
           }
         }
 
+        if (files.length > MAX_BATCH_FILES) {
+          return `Error: too many files in one call (${files.length}). Max ${MAX_BATCH_FILES}; split into multiple calls.`;
+        }
+
+        let totalBytes = 0;
+        for (const file of files) {
+          const bytes = getByteLength(file.content);
+          if (bytes > MAX_FILE_BYTES) {
+            return `Error: "${file.name}" is too large (${bytes} bytes). Max ${MAX_FILE_BYTES} bytes per file.`;
+          }
+          totalBytes += bytes;
+        }
+        if (totalBytes > MAX_BATCH_BYTES) {
+          return `Error: batch content is too large (${totalBytes} bytes). Max ${MAX_BATCH_BYTES} bytes per call; split it up.`;
+        }
+
         // 同一批文件的 parentId 相同、祖先链完全相同，整批复用一个缓存
         const dirCache: ProtectedDirCache = new Map();
 
         for (const file of files) {
-          const validation = await validateFilePath(
+          const validation = await validateFileCreate({
             internalKey,
-            file.name,
-            resolvedParentId || undefined,
-            dirCache
-          );
+            fileName: file.name,
+            parentId: resolvedParentId || undefined,
+            cache: dirCache,
+          });
           if (!validation.valid) {
             return `Error: ${validation.error}`;
           }

@@ -5,7 +5,7 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-import { validateFolderPath } from "./path-whitelist";
+import { validateFolderCreate } from "./file-policy";
 
 import type { ToolContext } from "./types";
 
@@ -45,11 +45,11 @@ export const createCreateFolderTool = ({
           }
         }
 
-        const validation = await validateFolderPath(
+        const validation = await validateFolderCreate({
           internalKey,
-          name,
-          resolvedParentId || undefined
-        );
+          folderName: name,
+          parentId: resolvedParentId || undefined,
+        });
         if (!validation.valid) {
           return `Error: ${validation.error}`;
         }

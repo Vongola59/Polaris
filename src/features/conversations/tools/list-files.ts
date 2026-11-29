@@ -4,6 +4,8 @@ import { z } from "zod";
 import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 
+import { MAX_LISTED_FILES } from "./file-policy";
+
 import type { ToolContext } from "./types";
 
 export const createListFilesTool = ({ internalKey, projectId }: ToolContext) =>
@@ -26,14 +28,23 @@ export const createListFilesTool = ({ internalKey, projectId }: ToolContext) =>
           return a.name.localeCompare(b.name);
         });
 
-        return JSON.stringify(
-          sorted.map((file) => ({
-            id: file._id,
-            name: file.name,
-            type: file.type,
-            parentId: file.parentId ?? null,
-          }))
-        );
+        const listed = sorted.slice(0, MAX_LISTED_FILES).map((file) => ({
+          id: file._id,
+          name: file.name,
+          type: file.type,
+          parentId: file.parentId ?? null,
+        }));
+
+        // 文件特别多时只回前 N 条，并明确告诉模型被截断了
+        if (sorted.length > MAX_LISTED_FILES) {
+          return JSON.stringify({
+            total: sorted.length,
+            truncated: true,
+            files: listed,
+          });
+        }
+
+        return JSON.stringify(listed);
       } catch (error) {
         return `Error listing files: ${
           error instanceof Error ? error.message : "Unknown error"

@@ -5,7 +5,11 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-import { validateFilePath } from "./path-whitelist";
+import {
+  MAX_FILE_BYTES,
+  getByteLength,
+  validateFileUpdate,
+} from "./file-policy";
 import { validateFileContent, formatValidationResult } from "./validate-code";
 
 import type { ToolContext } from "./types";
@@ -56,6 +60,10 @@ export const createUpdateFileTool = ({
       content: z.string().describe("The new content for the file"),
     }),
     execute: async ({ fileId, content }) => {
+      if (getByteLength(content) > MAX_FILE_BYTES) {
+        return `Error: content is too large (${getByteLength(content)} bytes). Max ${MAX_FILE_BYTES} bytes per file.`;
+      }
+
       const attempt = conflictCounts.get(fileId) ?? 0;
 
       // 连续冲突已达上限：不再尝试，明确交回用户
@@ -82,11 +90,11 @@ export const createUpdateFileTool = ({
         return `Error: "${fileId}" is a folder, not a file. You can only update file contents.`;
       }
 
-      const validation = await validateFilePath(
+      const validation = await validateFileUpdate({
         internalKey,
-        file.name,
-        file.parentId || undefined
-      );
+        fileName: file.name,
+        parentId: file.parentId || undefined,
+      });
       if (!validation.valid) {
         return `Error: ${validation.error}`;
       }
