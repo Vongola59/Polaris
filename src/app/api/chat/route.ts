@@ -25,6 +25,14 @@ const requestSchema = z.object({
   message: z.string().min(1),
 });
 
+// createFolder 只是准备动作，不算“写完了”；要等到真正写内容才放开 auto
+const WRITE_TOOL_NAMES = new Set([
+  "createFiles",
+  "updateFile",
+  "deleteFiles",
+  "renameFile",
+]);
+
 const TOOL_PROGRESS_LABELS: Record<string, string> = {
   listFiles: "查看文件结构",
   readFiles: "读取文件",
@@ -217,6 +225,25 @@ export async function POST(request: Request) {
       stopWhen: stepCountIs(20),
       maxOutputTokens: 4096,
       temperature: 0.2,
+      // qwen-plus 在 auto 模式下经常“叙述”工具调用而不真正调用。
+      // 在出现第一个写工具之前强制 required；之后恢复 auto 让它总结。
+      prepareStep: ({ stepNumber, steps }) => {
+        // 只看“成功执行”的写工具结果：工具返回 Error 时继续强制，
+        // 避免模型在一次失败调用后直接宣布完成。
+        const hasWrite = steps.some((step) =>
+          step.toolResults.some(
+            (result) =>
+              WRITE_TOOL_NAMES.has(result.toolName) &&
+              !String(result.output ?? "").startsWith("Error")
+          )
+        );
+
+        if (hasWrite || stepNumber >= 6) {
+          return {};
+        }
+
+        return { toolChoice: "required" as const };
+      },
       abortSignal,
     });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import {
   StickToBottom,
   useStickToBottomContext,
+  type StickToBottomContext,
 } from "use-stick-to-bottom";
 
 import { Button } from "@/components/ui/button";
@@ -74,6 +75,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     useState<Id<"conversations"> | null>(null);
   const [pastConversationsOpen, setPastConversationsOpen] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const stickToBottomRef = useRef<StickToBottomContext>(null);
   /** 本地先渲染的用户消息：发出即显示，等 Convex 回包后隐藏 */
   const [pendingMessage, setPendingMessage] = useState<{
     content: string;
@@ -91,6 +93,27 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
   const conversationMessages = useMessages(activeConversationId);
 
   const stream = useChatStream();
+
+  // 用户主动发消息时强制贴底：use-stick-to-bottom 默认不会在用户上翻后
+  // 抢回滚动位置，但“发送”是明确的意图，必须让新消息可见。
+  useEffect(() => {
+    if (!pendingMessage) return;
+
+    const frame = requestAnimationFrame(() => {
+      void stickToBottomRef.current?.scrollToBottom("smooth");
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [pendingMessage]);
+
+  // 切换会话时直接落到底部
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      void stickToBottomRef.current?.scrollToBottom("instant");
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [activeConversationId]);
 
   const isProcessing =
     stream.isStreaming ||
@@ -253,6 +276,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
 
         <StickToBottom
           className="relative min-h-0 flex-1"
+          contextRef={stickToBottomRef}
           resize="smooth"
           initial="smooth"
         >
