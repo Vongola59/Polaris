@@ -9,6 +9,7 @@ import {
 } from "@/features/conversations/prompt";
 import { DEFAULT_CONVERSATION_TITLE } from "@/features/conversations/constants";
 import { createProjectTools } from "@/features/conversations/tools";
+import { classifyNeedsWrite } from "@/features/conversations/server/intent";
 import { activeStreams } from "@/features/conversations/server/active-streams";
 import { getBailianModel } from "@/lib/ai";
 import { convex } from "@/lib/convex-client";
@@ -206,6 +207,10 @@ export async function POST(request: Request) {
       batchId: assistantMessageId,
     });
 
+    // 只有“确实要改代码”的请求才强制工具；纯建议/解释走 auto，
+    // 避免多一轮 list/read、多烧 token，甚至生成不需要的提案。
+    const forceToolCalls = await classifyNeedsWrite(model, message);
+
     // 客户端断开、跑满 120s、或用户点「停止」都会中止。
     // maxDuration 只在 Vercel 生效，自托管时靠 timeout + 取消接口兜底。
     const streamController = new AbortController();
@@ -228,6 +233,10 @@ export async function POST(request: Request) {
       // qwen-plus 在 auto 模式下经常“叙述”工具调用而不真正调用。
       // 在出现第一个写工具之前强制 required；之后恢复 auto 让它总结。
       prepareStep: ({ stepNumber, steps }) => {
+        if (!forceToolCalls) {
+          return {};
+        }
+
         // 只看“成功执行”的写工具结果：工具返回 Error 时继续强制，
         // 避免模型在一次失败调用后直接宣布完成。
         const hasWrite = steps.some((step) =>
