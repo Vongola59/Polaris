@@ -35,13 +35,10 @@ const truncateForContext = (content: string): string => {
   );
 };
 
-interface UpdateFileResult {
-  ok: boolean;
-  conflict: boolean;
-  currentVersion: number;
-}
-
-export const createUpdateFileTool = ({ internalKey }: ToolContext) => {
+export const createUpdateFileTool = ({
+  internalKey,
+  projectId,
+}: ToolContext) => {
   /**
    * 每个文件的连续冲突次数。
    *
@@ -102,15 +99,17 @@ export const createUpdateFileTool = ({ internalKey }: ToolContext) => {
       }
 
       try {
-        const result = (await convex.mutation(api.system.updateFile, {
+        const result = await convex.mutation(api.pending_changes.upsert, {
           internalKey,
+          projectId,
           fileId: fileId as Id<"files">,
-          content,
-          version: file.version,
-        })) as UpdateFileResult | null;
+          baseVersion: file.version,
+          beforeContent: file.content ?? "",
+          afterContent: content,
+        });
 
         // ── 冲突：把最新内容 + 最新版本号交给模型，让它基于新内容重写 ──
-        if (result && result.ok === false) {
+        if (!result.ok) {
           conflictCounts.set(fileId, attempt + 1);
 
           const latest = await convex.query(api.system.getFileById, {
@@ -136,9 +135,21 @@ export const createUpdateFileTool = ({ internalKey }: ToolContext) => {
           ].join("\n");
         }
 
-        // ── 成功：清空该文件的冲突计数 ──
+        // ── 成功：清空该文件的冲突计数，并明确告诉模型「还没落库」 ──
         conflictCounts.delete(fileId);
-        return `File "${file.name}" updated successfully`;
+
+        return result.created
+          ? [
+              `Proposal created for "${file.name}".`,
+              `The change is NOT applied yet — the user must review and accept the diff.`,
+              `Do not call updateFile again for this file unless you need to revise the proposal.`,
+              `Tell the user which file is waiting for review.`,
+            ].join(" ")
+          : [
+              `Proposal for "${file.name}" updated.`,
+              `It is still waiting for the user to review and accept the diff.`,
+              `Never claim the file has already been changed.`,
+            ].join(" ");
       } catch (error) {
         return `Error updating file: ${
           error instanceof Error ? error.message : "Unknown error"

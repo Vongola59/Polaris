@@ -53,6 +53,24 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_project", ["projectId"]),
 
+  // AI 提案层：updateFile 先写这里，用户在 UI 里接受后才落到 files。
+  pendingChanges: defineTable({
+    projectId: v.id("projects"),
+    fileId: v.id("files"),
+    conversationId: v.optional(v.id("conversations")),
+    baseVersion: v.number(),
+    beforeContent: v.string(),
+    afterContent: v.string(),
+    status: v.union(
+      v.literal("pending"),
+      v.literal("accepted"),
+      v.literal("rejected")
+    ),
+    createdAt: v.number(),
+  })
+    .index("by_project_status", ["projectId", "status"])
+    .index("by_file_status", ["fileId", "status"]),
+
   messages: defineTable({
     conversationId: v.id("conversations"),
     projectId: v.id("projects"),

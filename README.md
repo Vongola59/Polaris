@@ -6,7 +6,8 @@
 
 - **流式 AI 对话**：SSE 逐字输出，工具调用过程可见，随时可停止；停止后保留已生成内容。
 - **7 个文件工具**：`listFiles` / `readFiles` / `createFiles` / `createFolder` / `updateFile` / `renameFile` / `deleteFiles`，全部通过 Zod 校验参数。
-- **写入安全边界**：路径白名单、扩展名白名单、TypeScript 语法门禁、文件版本号冲突检测；AI 与用户同时改同一文件时，冲突内容会回喂给模型重写，连续 3 次让路。
+- **改动审阅（diff）**：`updateFile` 不直接写库，先落 `pendingChanges`；前端展示行级 diff，用户接受后才写入，拒绝则丢弃。
+- **写入安全边界**：路径白名单、扩展名白名单、TypeScript 语法门禁、文件版本号冲突检测；AI 与用户同时改同一文件时，冲突内容会回喂给模型重写，连续 3 次让路；接受提案时再校验一次版本。
 - **CodeMirror 6 编辑器**：多语言高亮、行内补全、选中代码快捷改写、Minimap、缩进标记；外部写入不会污染撤销栈。
 - **文件树与多标签**：预览/固定双模式，Zustand 按 `projectId` 分片，支持多用户持久化恢复。
 - **实时数据**：Convex 订阅，AI 落库后编辑器自动回流。
@@ -33,7 +34,8 @@
        ├─ streamText({ model, system, tools, stopWhen: stepCountIs(20) })
        │    ├─ 模型返回 text-delta  → SSE { type: "text" }
        │    ├─ 模型调用工具         → SSE { type: "tool", status: "start" }
-       │    ├─ 工具写 Convex        → 文件实时回流编辑器
+       │    ├─ updateFile 写提案层  → pendingChanges（不直接改文件）
+       │    ├─ createFiles 等落库   → 文件实时回流编辑器
        │    └─ 工具返回结果         → SSE { type: "tool", status: "done" }
        └─ 每 700ms 节流写库，结束/中断写最终状态
 ```
@@ -83,9 +85,9 @@ src/
 │   │   ├── prompt.ts                  # 系统提示词
 │   │   └── hooks/use-chat-stream.ts   # SSE 解析 + 中止
 │   ├── editor/                        # CodeMirror 封装、扩展、Zustand store
-│   └── projects/                      # 文件树、标签页、项目列表
+│   └── projects/                      # 文件树、标签页、项目列表、diff 审阅
 └── components/                        # UI 基础组件
-convex/                                # schema、projects/files/conversations/system
+convex/                                # schema、projects/files/conversations/system/pending_changes
 ```
 
 ## 设计取舍
@@ -93,3 +95,4 @@ convex/                                # schema、projects/files/conversations/s
 - **为什么不用 Inngest**：一条对话不需要持久化工作流；Route Handler + `streamText` 少一个进程、少一层 step 语义，流式输出也更直接。
 - **为什么去掉 WebContainer 预览**：浏览器内 Node 对 COOP/COEP 和浏览器版本要求高，演示成本大于收益；把复杂度让给流式与编辑器。
 - **为什么手写流式 Hook**：`AbortController`、分块解码、SSE 边界处理都能讲清楚，也避免再引入一个对话状态库。
+- **为什么改动要过审**：AI 直接写库时，用户只能事后发现文件被改；改成提案层后，AI 与用户共享同一份版本号，接受时再校验一次，冲突就明确失败而不是静默覆盖。

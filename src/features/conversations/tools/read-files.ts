@@ -19,7 +19,12 @@ export const createReadFilesTool = ({ internalKey }: ToolContext) =>
     }),
     execute: async ({ fileIds }) => {
       try {
-        const results: { id: string; name: string; content: string }[] = [];
+        const results: {
+          id: string;
+          name: string;
+          content: string;
+          pendingReview: boolean;
+        }[] = [];
 
         for (const fileId of fileIds) {
           const file = await convex.query(api.system.getFileById, {
@@ -27,11 +32,21 @@ export const createReadFilesTool = ({ internalKey }: ToolContext) =>
             fileId: fileId as Id<"files">,
           });
 
-          if (file && file.content) {
+          if (!file) continue;
+
+          // 有未审提案时返回提案内容：模型刚改完还没被接受，
+          // 再读一次应该看到自己改后的版本，否则会基于旧内容重复修改。
+          const pending = await convex.query(api.pending_changes.getByFile, {
+            internalKey,
+            fileId: fileId as Id<"files">,
+          });
+
+          if (file.content || pending) {
             results.push({
               id: file._id,
               name: file.name,
-              content: file.content,
+              content: pending?.afterContent ?? file.content ?? "",
+              pendingReview: !!pending,
             });
           }
         }

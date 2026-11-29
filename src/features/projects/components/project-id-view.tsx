@@ -13,6 +13,7 @@ import { useFiles } from "@/features/projects/hooks/use-files";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 
 import { FileExplorer } from "./file-explorer";
+import { PendingChangesBar } from "./pending-changes-bar";
 import { Id } from "../../../../convex/_generated/dataModel";
 
 const MIN_SIDEBAR_WIDTH = 200;
@@ -97,20 +98,24 @@ export const ProjectIdView = ({
   }
 
   return (
-    <div className="h-full">
-      <Allotment defaultSizes={[DEFAULT_SIDEBAR_WIDTH, DEFAULT_MAIN_SIZE]}>
-        <Allotment.Pane
-          snap
-          minSize={MIN_SIDEBAR_WIDTH}
-          maxSize={MAX_SIDEBAR_WIDTH}
-          preferredSize={DEFAULT_SIDEBAR_WIDTH}
-        >
-          <FileExplorer projectId={projectId} />
-        </Allotment.Pane>
-        <Allotment.Pane>
-          <EditorView projectId={projectId} />
-        </Allotment.Pane>
-      </Allotment>
+    <div className="grid h-full grid-rows-[auto_1fr]">
+      <PendingChangesBar projectId={projectId} />
+
+      <div className="min-h-0">
+        <Allotment defaultSizes={[DEFAULT_SIDEBAR_WIDTH, DEFAULT_MAIN_SIZE]}>
+          <Allotment.Pane
+            snap
+            minSize={MIN_SIDEBAR_WIDTH}
+            maxSize={MAX_SIDEBAR_WIDTH}
+            preferredSize={DEFAULT_SIDEBAR_WIDTH}
+          >
+            <FileExplorer projectId={projectId} />
+          </Allotment.Pane>
+          <Allotment.Pane>
+            <EditorView projectId={projectId} />
+          </Allotment.Pane>
+        </Allotment>
+      </div>
     </div>
   );
 };
