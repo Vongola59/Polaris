@@ -9,4 +9,6 @@ import { Id } from "../../../../convex/_generated/dataModel";
 export interface ToolContext {
   internalKey: string;
   projectId: Id<"projects">;
+  /** 同一轮对话的提案批次，用于“全部接受/拒绝” */
+  batchId?: string;
 }

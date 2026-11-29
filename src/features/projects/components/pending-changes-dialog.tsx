@@ -15,8 +15,10 @@ import { Button } from "@/components/ui/button";
 
 import { computeLineDiff, getDiffStats } from "../lib/diff";
 import {
+  useAcceptAllPendingChanges,
   useAcceptPendingChange,
   usePendingChanges,
+  useRejectAllPendingChanges,
   useRejectPendingChange,
 } from "../hooks/use-pending-changes";
 
@@ -39,9 +41,12 @@ export const PendingChangesDialog = ({
   const changes = usePendingChanges(projectId);
   const acceptChange = useAcceptPendingChange();
   const rejectChange = useRejectPendingChange();
+  const acceptAllChanges = useAcceptAllPendingChanges();
+  const rejectAllChanges = useRejectAllPendingChanges();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
 
   const dirtyFileIds = useEditorSaveStore((state) => state.dirtyFileIds);
@@ -50,16 +55,22 @@ export const PendingChangesDialog = ({
   const selected =
     changes?.find((change) => change._id === selectedId) ?? changes?.[0];
 
+  const selectedKind = selected?.kind ?? "update";
+  const isDelete = selectedKind === "delete";
+  const isRename = selectedKind === "rename";
+  const isCreate = selectedKind === "create";
+
   const diff = useMemo(() => {
     if (!selected) return [];
+    if (selected.kind === "delete" || selected.kind === "rename") return [];
     return computeLineDiff(selected.beforeContent, selected.afterContent);
   }, [selected]);
 
   const stats = useMemo(() => getDiffStats(diff), [diff]);
 
-  const selectedIsDirty = selected
-    ? dirtyFileIds.has(selected.fileId)
-    : false;
+  const selectedIsDirty = Boolean(
+    selected && selectedKind === "update" && dirtyFileIds.has(selected.fileId)
+  );
 
   const handleAccept = async () => {
     if (!selected || busy) return;
@@ -91,7 +102,9 @@ export const PendingChangesDialog = ({
 
       if (!result.ok) {
         setConflictMessage(
-          "文件在提案生成后又被修改过（版本不一致）。建议拒绝这条提案，让 AI 基于最新内容重新生成。"
+          result.reason === "name-exists"
+            ? "同名文件已经存在，请先重命名或删除现有文件，再重试。"
+            : "文件在提案生成后又被修改过（版本不一致）。建议拒绝这条提案，让 AI 基于最新内容重新生成。"
         );
         return;
       }
@@ -130,6 +143,45 @@ export const PendingChangesDialog = ({
     }
   };
 
+  const handleAcceptAll = async () => {
+    if (!changes?.length || bulkBusy) return;
+
+    setBulkBusy(true);
+
+    try {
+      const result = await acceptAllChanges({ projectId });
+      toast.success(
+        `已接受 ${result.accepted} 项${
+          result.failed > 0 ? `，${result.failed} 项冲突` : ""
+        }`
+      );
+
+      if (result.failed === 0) {
+        onOpenChange(false);
+      }
+    } catch {
+      toast.error("批量接受失败，请重试");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleRejectAll = async () => {
+    if (!changes?.length || bulkBusy) return;
+
+    setBulkBusy(true);
+
+    try {
+      const result = await rejectAllChanges({ projectId });
+      toast.success(`已拒绝 ${result.rejected} 项`);
+      onOpenChange(false);
+    } catch {
+      toast.error("批量拒绝失败，请重试");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const visibleDiff = diff.slice(0, MAX_RENDER_LINES);
 
   return (
@@ -141,6 +193,27 @@ export const PendingChangesDialog = ({
             接受后才会写入文件；拒绝则丢弃这次提案。若期间你自己改过该文件，接受会因版本不一致而失败。
           </DialogDescription>
         </DialogHeader>
+
+        {changes && changes.length > 1 && (
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant="subtle"
+              disabled={bulkBusy || busy}
+              onClick={() => void handleRejectAll()}
+            >
+              全部拒绝
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={bulkBusy || busy}
+              onClick={() => void handleAcceptAll()}
+            >
+              {bulkBusy ? "处理中…" : `全部接受（${changes.length}）`}
+            </Button>
+          </div>
+        )}
 
         {!changes?.length ? (
           <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
@@ -166,8 +239,20 @@ export const PendingChangesDialog = ({
                           : "text-muted-foreground hover:bg-accent/50"
                       }`}
                     >
-                      <div className="truncate font-medium">
-                        {change.fileName}
+                      <div className="flex items-center gap-1">
+                        <span className="shrink-0 rounded bg-muted px-1 text-[9px] text-muted-foreground">
+                          {{
+                            create: "新建",
+                            update: "修改",
+                            delete: "删除",
+                            rename: "重命名",
+                          }[change.kind]}
+                        </span>
+                        <span className="truncate font-medium">
+                          {change.kind === "rename" && change.newName
+                            ? `${change.fileName} → ${change.newName}`
+                            : change.fileName}
+                        </span>
                       </div>
                       <div className="mt-0.5 text-[10px] opacity-70">
                         待审阅 · v{change.baseVersion}
@@ -182,19 +267,29 @@ export const PendingChangesDialog = ({
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium">
-                    {selected?.fileName}
+                    {isRename
+                      ? `${selected?.fileName} → ${selected?.newName}`
+                      : selected?.fileName}
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    <span className="text-emerald-600 dark:text-emerald-400">
-                      +{stats.additions}
-                    </span>{" "}
-                    <span className="text-red-600 dark:text-red-400">
-                      −{stats.deletions}
-                    </span>
-                    {diff.length > MAX_RENDER_LINES && (
-                      <span className="ml-2">
-                        （diff 过大，仅展示前 {MAX_RENDER_LINES} 行）
-                      </span>
+                    {isDelete ? (
+                      `将删除 ${selected?.affectedCount ?? 1} 项，可在回收站恢复`
+                    ) : isRename ? (
+                      "重命名提案"
+                    ) : (
+                      <>
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          +{stats.additions}
+                        </span>{" "}
+                        <span className="text-red-600 dark:text-red-400">
+                          −{stats.deletions}
+                        </span>
+                        {diff.length > MAX_RENDER_LINES && (
+                          <span className="ml-2">
+                            （diff 过大，仅展示前 {MAX_RENDER_LINES} 行）
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -211,7 +306,7 @@ export const PendingChangesDialog = ({
                   </Button>
                   <Button
                     size="sm"
-                    variant="primary"
+                    variant={isDelete ? "danger" : "primary"}
                     onClick={() => void handleAccept()}
                     disabled={busy}
                   >
@@ -220,7 +315,15 @@ export const PendingChangesDialog = ({
                     ) : (
                       <CheckIcon className="size-3.5" />
                     )}
-                    {selectedIsDirty ? "保存并接受" : "接受"}
+                    {isCreate
+                      ? "创建"
+                      : isDelete
+                        ? "删除"
+                        : isRename
+                          ? "重命名"
+                          : selectedIsDirty
+                            ? "保存并接受"
+                            : "接受"}
                   </Button>
                 </div>
               </div>
@@ -237,39 +340,47 @@ export const PendingChangesDialog = ({
                 </div>
               )}
 
-              <div className="min-h-0 flex-1 overflow-auto rounded-md border bg-background font-mono text-xs">
-                {visibleDiff.map((line, index) => (
-                  <div
-                    key={`${line.oldNumber ?? "x"}-${line.newNumber ?? "x"}-${index}`}
-                    className={`flex ${
-                      line.kind === "add"
-                        ? "bg-emerald-500/10"
-                        : line.kind === "remove"
-                          ? "bg-red-500/10"
-                          : ""
-                    }`}
-                  >
-                    <span className="w-10 shrink-0 select-none border-r px-1 text-right text-muted-foreground/60">
-                      {line.oldNumber ?? ""}
-                    </span>
-                    <span className="w-10 shrink-0 select-none border-r px-1 text-right text-muted-foreground/60">
-                      {line.newNumber ?? ""}
-                    </span>
-                    <span
-                      className={`w-5 shrink-0 select-none text-center ${
+              {isDelete || isRename ? (
+                <div className="flex min-h-0 flex-1 items-center justify-center rounded-md border bg-background p-6 text-center text-sm text-muted-foreground">
+                  {isDelete
+                    ? `接受后会将 ${selected?.affectedCount ?? 1} 项移入回收站，可在回收站恢复。`
+                    : `接受后会把「${selected?.fileName}」重命名为「${selected?.newName}」。`}
+                </div>
+              ) : (
+                <div className="min-h-0 flex-1 overflow-auto rounded-md border bg-background font-mono text-xs">
+                  {visibleDiff.map((line, index) => (
+                    <div
+                      key={`${line.oldNumber ?? "x"}-${line.newNumber ?? "x"}-${index}`}
+                      className={`flex ${
                         line.kind === "add"
-                          ? "text-emerald-600 dark:text-emerald-400"
+                          ? "bg-emerald-500/10"
                           : line.kind === "remove"
-                            ? "text-red-600 dark:text-red-400"
-                            : "text-muted-foreground/40"
+                            ? "bg-red-500/10"
+                            : ""
                       }`}
                     >
-                      {line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " "}
-                    </span>
-                    <span className="whitespace-pre px-2">{line.text || " "}</span>
-                  </div>
-                ))}
-              </div>
+                      <span className="w-10 shrink-0 select-none border-r px-1 text-right text-muted-foreground/60">
+                        {line.oldNumber ?? ""}
+                      </span>
+                      <span className="w-10 shrink-0 select-none border-r px-1 text-right text-muted-foreground/60">
+                        {line.newNumber ?? ""}
+                      </span>
+                      <span
+                        className={`w-5 shrink-0 select-none text-center ${
+                          line.kind === "add"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : line.kind === "remove"
+                              ? "text-red-600 dark:text-red-400"
+                              : "text-muted-foreground/40"
+                        }`}
+                      >
+                        {line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " "}
+                      </span>
+                      <span className="whitespace-pre px-2">{line.text || " "}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

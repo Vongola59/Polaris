@@ -14,3 +14,11 @@ export const useAcceptPendingChange = () => {
 export const useRejectPendingChange = () => {
   return useMutation(api.pending_changes.reject);
 };
+
+export const useAcceptAllPendingChanges = () => {
+  return useMutation(api.pending_changes.acceptAll);
+};
+
+export const useRejectAllPendingChanges = () => {
+  return useMutation(api.pending_changes.rejectAll);
+};

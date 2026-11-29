@@ -4,7 +4,7 @@ import { z } from "zod";
 import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 
-import { MAX_LISTED_FILES } from "./file-policy";
+import { MAX_LISTED_FILES } from "./file-validation";
 
 import type { ToolContext } from "./types";
 

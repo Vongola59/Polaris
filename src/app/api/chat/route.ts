@@ -195,6 +195,7 @@ export async function POST(request: Request) {
     const tools = createProjectTools({
       internalKey,
       projectId: projectId as Id<"projects">,
+      batchId: assistantMessageId,
     });
 
     // 客户端断开、跑满 120s、或用户点「停止」都会中止。

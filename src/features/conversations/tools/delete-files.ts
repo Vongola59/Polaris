@@ -5,12 +5,6 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Doc, Id } from "../../../../convex/_generated/dataModel";
 
-import {
-  isProtectedFromDelete,
-  validateFileDelete,
-  type ProtectedDirCache,
-} from "./file-policy";
-
 import type { ToolContext } from "./types";
 
 type ProjectFile = Doc<"files">;
@@ -18,10 +12,11 @@ type ProjectFile = Doc<"files">;
 export const createDeleteFilesTool = ({
   internalKey,
   projectId,
+  batchId,
 }: ToolContext) =>
   tool({
     description:
-      "Delete files or folders from the project. If deleting a folder, all contents will be deleted recursively.",
+      "Propose deleting files or folders. Nothing is deleted until the user reviews and accepts the proposal. Deleting a folder affects its whole subtree.",
     inputSchema: z.object({
       fileIds: z
         .array(z.string().min(1, "File ID cannot be empty"))
@@ -29,9 +24,8 @@ export const createDeleteFilesTool = ({
         .describe("Array of file or folder IDs to delete"),
     }),
     execute: async ({ fileIds }) => {
-      // 先全部校验、再统一删除：避免删到一半才发现某个文件没权限
-      const filesToDelete: { id: string; name: string; type: string }[] = [];
-      const dirCache: ProtectedDirCache = new Map();
+      // 先全部校验、再统一提案：避免只提案成功一半
+      const candidates: ProjectFile[] = [];
 
       for (const fileId of fileIds) {
         const file = await convex.query(api.system.getFileById, {
@@ -43,83 +37,62 @@ export const createDeleteFilesTool = ({
           return `Error: File with ID "${fileId}" not found. Use listFiles to get valid file IDs.`;
         }
 
-        const validation = await validateFileDelete({
-          internalKey,
-          fileName: file.name,
-          parentId: file.parentId || undefined,
-          cache: dirCache,
-        });
-        if (!validation.valid) {
-          return `Error: ${validation.error}`;
-        }
-
-        filesToDelete.push({
-          id: file._id,
-          name: file.name,
-          type: file.type,
-        });
+        candidates.push(file);
       }
 
-      // 删除目录是递归的：如果目录里躺着 package.json / .env / lockfile，
-      // 只校验目录名本身会漏掉，必须在删除前把整棵子树检查一遍。
-      const deletingFolder = filesToDelete.some((file) => file.type === "folder");
-      if (deletingFolder) {
-        const allFiles = await convex.query(api.system.getProjectFiles, {
-          internalKey,
-          projectId,
-        });
+      // 同时删除父目录和子项时，只保留父目录这一条提案
+      const allFiles = (await convex.query(api.system.getProjectFiles, {
+        internalKey,
+        projectId,
+      })) as ProjectFile[];
 
-        const childrenByParent = new Map<string, ProjectFile[]>();
-        for (const item of allFiles) {
-          const key = item.parentId ?? "root";
-          const list = childrenByParent.get(key) ?? [];
-          list.push(item);
-          childrenByParent.set(key, list);
+      const byId = new Map(allFiles.map((file) => [file._id, file]));
+
+      const isDescendantOf = (fileId: string, ancestorId: string): boolean => {
+        let current = byId.get(fileId as Id<"files">)?.parentId;
+
+        while (current) {
+          if (current === ancestorId) return true;
+          current = byId.get(current)?.parentId;
         }
 
-        const collectDescendants = (
-          folderId: string,
-          result: ProjectFile[] = []
-        ): ProjectFile[] => {
-          for (const child of childrenByParent.get(folderId) ?? []) {
-            result.push(child);
-            if (child.type === "folder") {
-              collectDescendants(child._id, result);
-            }
-          }
-          return result;
-        };
+        return false;
+      };
 
-        for (const file of filesToDelete) {
-          if (file.type !== "folder") continue;
+      const roots = candidates.filter(
+        (candidate) =>
+          !candidates.some(
+            (other) =>
+              other._id !== candidate._id &&
+              isDescendantOf(candidate._id, other._id)
+          )
+      );
 
-          const protectedChild = collectDescendants(file.id).find((child) =>
-            isProtectedFromDelete(child.name)
-          );
+      const results: string[] = [];
 
-          if (protectedChild) {
-            return `Error: cannot delete folder "${file.name}" because it contains protected file "${protectedChild.name}". DO NOT retry - ask the user to remove it manually.`;
-          }
-        }
-      }
-
-      try {
-        const results: string[] = [];
-
-        for (const file of filesToDelete) {
-          await convex.mutation(api.system.deleteFile, {
+      for (const file of roots) {
+        const proposal = await convex.mutation(
+          api.pending_changes.proposeDelete,
+          {
             internalKey,
-            fileId: file.id as Id<"files">,
-          });
+            projectId,
+            fileId: file._id,
+            batchId,
+          }
+        );
 
-          results.push(`Deleted ${file.type} "${file.name}" successfully`);
-        }
-
-        return results.join("\n");
-      } catch (error) {
-        return `Error deleting files: ${
-          error instanceof Error ? error.message : "Unknown error"
-        }`;
+        results.push(
+          proposal.draft
+            ? `- "${file.name}" (draft removed immediately; it was never visible to the user)`
+            : `- "${file.name}" (${file.type === "folder" ? `${proposal.affectedCount} 项` : "1 项"})`
+        );
       }
+
+      return [
+        "Deletion proposals created:",
+        ...results,
+        "Draft items were removed immediately. Everything else is waiting for the user to review and accept.",
+        "Tell the user which items are waiting for review.",
+      ].join("\n");
     },
   });

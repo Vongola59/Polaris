@@ -109,7 +109,13 @@ export const ProjectIdView = ({ projectId }: { projectId: Id<"projects"> }) => {
 
   return (
     <div className="flex h-full flex-col">
-      <ErrorBoundary fallback={null}>
+      <ErrorBoundary
+        fallback={
+          <div className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+            审阅状态加载失败，请刷新页面
+          </div>
+        }
+      >
         <PendingChangesBar projectId={projectId} />
       </ErrorBoundary>
 

@@ -5,11 +5,7 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-import {
-  MAX_READ_CHARS,
-  MAX_READ_FILES,
-  validateFileRead,
-} from "./file-policy";
+import { MAX_READ_CHARS, MAX_READ_FILES } from "./file-validation";
 
 import type { ToolContext } from "./types";
 
@@ -45,23 +41,6 @@ export const createReadFilesTool = ({ internalKey }: ToolContext) =>
           });
 
           if (!file) continue;
-
-          // 先过读策略，再取内容：.env* 连读都不允许
-          const validation = await validateFileRead({
-            internalKey,
-            fileName: file.name,
-            parentId: file.parentId || undefined,
-          });
-
-          if (!validation.valid) {
-            results.push({
-              id: file._id,
-              name: file.name,
-              content: `Error: ${validation.error}`,
-              pendingReview: false,
-            });
-            continue;
-          }
 
           // 有未审提案时返回提案内容：模型刚改完还没被接受，
           // 再读一次应该看到自己改后的版本，否则会基于旧内容重复修改。

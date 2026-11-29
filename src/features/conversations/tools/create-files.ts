@@ -10,9 +10,9 @@ import {
   MAX_BATCH_FILES,
   MAX_FILE_BYTES,
   getByteLength,
-  validateFileCreate,
-  type ProtectedDirCache,
-} from "./file-policy";
+  hasBinaryExtension,
+  validateEntryName,
+} from "./file-validation";
 import { validateFileContent, formatValidationResult } from "./validate-code";
 
 import type { ToolContext } from "./types";
@@ -32,10 +32,11 @@ const filesSchema = z.object({
 export const createCreateFilesTool = ({
   internalKey,
   projectId,
+  batchId,
 }: ToolContext) =>
   tool({
     description:
-      "Create multiple files at once in the same folder. Use this to batch create files that share the same parent folder. More efficient than creating files one by one.",
+      "Propose creating multiple files in the same folder. Nothing is visible to the user until they review and accept the batch. Use this to batch-create files that share the same parent folder.",
     inputSchema: z.object({
       parentId: z
         .string()
@@ -96,18 +97,14 @@ export const createCreateFilesTool = ({
           return `Error: batch content is too large (${totalBytes} bytes). Max ${MAX_BATCH_BYTES} bytes per call; split it up.`;
         }
 
-        // 同一批文件的 parentId 相同、祖先链完全相同，整批复用一个缓存
-        const dirCache: ProtectedDirCache = new Map();
-
         for (const file of files) {
-          const validation = await validateFileCreate({
-            internalKey,
-            fileName: file.name,
-            parentId: resolvedParentId || undefined,
-            cache: dirCache,
-          });
-          if (!validation.valid) {
-            return `Error: ${validation.error}`;
+          const nameError = validateEntryName(file.name);
+          if (nameError) {
+            return `Error: ${nameError}`;
+          }
+
+          if (hasBinaryExtension(file.name)) {
+            return `Error: "${file.name}" looks like a binary file. createFiles only stores text; ask the user to upload binary assets.`;
           }
 
           const syntaxValidation = validateFileContent(file.name, file.content);
@@ -120,25 +117,86 @@ export const createCreateFilesTool = ({
           }
         }
 
-        const results = await convex.mutation(api.system.createFiles, {
+        const created: string[] = [];
+        const failed: string[] = [];
+        const projectFiles = await convex.query(api.system.getProjectFiles, {
           internalKey,
           projectId,
-          parentId: resolvedParentId,
-          files,
         });
 
-        const created = results.filter((result) => !result.error);
-        const failed = results.filter((result) => result.error);
+        for (const file of files) {
+          const existing = projectFiles.find(
+            (item) =>
+              !item.deletedAt &&
+              item.name === file.name &&
+              item.parentId === resolvedParentId
+          );
 
-        let response = `Created ${created.length} file(s)`;
+          // 同名文件已经存在（包括上一轮创建的 draft）：转成 update 提案，
+          // 而不是直接报“已存在”让模型误以为已经写好了。
+          if (existing) {
+            if (existing.type === "folder") {
+              failed.push(`${file.name} (同名文件夹已存在)`);
+              continue;
+            }
+
+            try {
+              const result = await convex.mutation(api.pending_changes.upsert, {
+                internalKey,
+                projectId,
+                fileId: existing._id,
+                baseVersion: existing.version ?? 1,
+                beforeContent: existing.content ?? "",
+                afterContent: file.content,
+                batchId,
+              });
+
+              if (result.ok) {
+                created.push(`${file.name}（更新）`);
+              } else {
+                failed.push(`${file.name}（版本冲突，请重新读取）`);
+              }
+            } catch (error) {
+              failed.push(
+                `${file.name} (${
+                  error instanceof Error ? error.message : "Unknown error"
+                })`
+              );
+            }
+
+            continue;
+          }
+
+          try {
+            await convex.mutation(api.pending_changes.proposeCreate, {
+              internalKey,
+              projectId,
+              name: file.name,
+              content: file.content,
+              type: "file",
+              parentId: resolvedParentId,
+              batchId,
+            });
+            created.push(file.name);
+          } catch (error) {
+            failed.push(
+              `${file.name} (${
+                error instanceof Error ? error.message : "Unknown error"
+              })`
+            );
+          }
+        }
+
+        let response = `Proposed ${created.length} file(s)`;
         if (created.length > 0) {
-          response += `: ${created.map((result) => result.name).join(", ")}`;
+          response += `: ${created.join(", ")}`;
         }
         if (failed.length > 0) {
-          response += `. Failed: ${failed
-            .map((result) => `${result.name} (${result.error})`)
-            .join(", ")}`;
+          response += `. Failed: ${failed.join(", ")}`;
         }
+
+        response +=
+          ". Nothing is visible to the user yet — they must review and accept the batch.";
 
         return response;
       } catch (error) {

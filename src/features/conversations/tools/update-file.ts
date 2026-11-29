@@ -5,11 +5,7 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-import {
-  MAX_FILE_BYTES,
-  getByteLength,
-  validateFileUpdate,
-} from "./file-policy";
+import { MAX_FILE_BYTES, getByteLength } from "./file-validation";
 import { validateFileContent, formatValidationResult } from "./validate-code";
 
 import type { ToolContext } from "./types";
@@ -42,6 +38,7 @@ const truncateForContext = (content: string): string => {
 export const createUpdateFileTool = ({
   internalKey,
   projectId,
+  batchId,
 }: ToolContext) => {
   /**
    * 每个文件的连续冲突次数。
@@ -90,15 +87,6 @@ export const createUpdateFileTool = ({
         return `Error: "${fileId}" is a folder, not a file. You can only update file contents.`;
       }
 
-      const validation = await validateFileUpdate({
-        internalKey,
-        fileName: file.name,
-        parentId: file.parentId || undefined,
-      });
-      if (!validation.valid) {
-        return `Error: ${validation.error}`;
-      }
-
       // 写入前语法校验：错的代码不让落库
       const syntaxValidation = validateFileContent(file.name, content);
       if (!syntaxValidation.valid) {
@@ -114,6 +102,7 @@ export const createUpdateFileTool = ({
           baseVersion: file.version ?? 1,
           beforeContent: file.content ?? "",
           afterContent: content,
+          batchId,
         });
 
         // ── 冲突：把最新内容 + 最新版本号交给模型，让它基于新内容重写 ──

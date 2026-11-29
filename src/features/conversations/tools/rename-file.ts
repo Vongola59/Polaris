@@ -5,11 +5,15 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-import { validateFileRename, validateFolderRename } from "./file-policy";
+import { validateEntryName } from "./file-validation";
 
 import type { ToolContext } from "./types";
 
-export const createRenameFileTool = ({ internalKey }: ToolContext) =>
+export const createRenameFileTool = ({
+  internalKey,
+  projectId,
+  batchId,
+}: ToolContext) =>
   tool({
     description: "Rename a file or folder",
     inputSchema: z.object({
@@ -32,35 +36,34 @@ export const createRenameFileTool = ({ internalKey }: ToolContext) =>
         return `Error: File with ID "${fileId}" not found. Use listFiles to get valid file IDs.`;
       }
 
-      const validation =
-        file.type === "file"
-          ? await validateFileRename({
-              internalKey,
-              oldName: file.name,
-              newName,
-              parentId: file.parentId || undefined,
-            })
-          : await validateFolderRename({
-              internalKey,
-              oldName: file.name,
-              newName,
-              parentId: file.parentId || undefined,
-            });
-
-      if (!validation.valid) {
-        return `Error: ${validation.error}`;
+      const nameError = validateEntryName(newName);
+      if (nameError) {
+        return `Error: ${nameError}`;
       }
 
       try {
-        await convex.mutation(api.system.renameFile, {
-          internalKey,
-          fileId: fileId as Id<"files">,
-          newName,
-        });
+        const proposal = await convex.mutation(
+          api.pending_changes.proposeRename,
+          {
+            internalKey,
+            projectId,
+            fileId: fileId as Id<"files">,
+            newName,
+            batchId,
+          }
+        );
 
-        return `Renamed "${file.name}" to "${newName}" successfully`;
+        if (proposal.draft) {
+          return `Draft renamed to "${newName}". It is still a pending creation; the user has not seen it yet.`;
+        }
+
+        return [
+          `Rename proposed: "${file.name}" → "${newName}".`,
+          `Nothing has been renamed yet — the user must review and accept it.`,
+          `Tell the user which item is waiting for review.`,
+        ].join(" ");
       } catch (error) {
-        return `Error renaming file: ${
+        return `Error proposing rename: ${
           error instanceof Error ? error.message : "Unknown error"
         }`;
       }

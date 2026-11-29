@@ -5,16 +5,17 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-import { validateFolderCreate } from "./file-policy";
+import { validateEntryName } from "./file-validation";
 
 import type { ToolContext } from "./types";
 
 export const createCreateFolderTool = ({
   internalKey,
   projectId,
+  batchId,
 }: ToolContext) =>
   tool({
-    description: "Create a new folder in the project",
+    description: "Propose creating a new folder. It stays a hidden draft until the user accepts it.",
     inputSchema: z.object({
       name: z.string().min(1).describe("The name of the folder to create"),
       parentId: z
@@ -45,23 +46,25 @@ export const createCreateFolderTool = ({
           }
         }
 
-        const validation = await validateFolderCreate({
-          internalKey,
-          folderName: name,
-          parentId: resolvedParentId || undefined,
-        });
-        if (!validation.valid) {
-          return `Error: ${validation.error}`;
+        const nameError = validateEntryName(name);
+        if (nameError) {
+          return `Error: ${nameError}`;
         }
 
-        const folderId = await convex.mutation(api.system.createFolder, {
-          internalKey,
-          projectId,
-          name,
-          parentId: resolvedParentId,
-        });
+        const proposal = await convex.mutation(
+          api.pending_changes.proposeCreate,
+          {
+            internalKey,
+            projectId,
+            name,
+            content: "",
+            type: "folder",
+            parentId: resolvedParentId,
+            batchId,
+          }
+        );
 
-        return `Folder created with ID: ${folderId}`;
+        return `Folder creation proposed (fileId: ${proposal.fileId}). Nothing is visible yet — the user must review and accept it.`;
       } catch (error) {
         return `Error creating folder: ${
           error instanceof Error ? error.message : "Unknown error"

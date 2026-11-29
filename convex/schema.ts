@@ -46,6 +46,8 @@ export default defineSchema({
     version: v.optional(v.number()),
     // 软删除：非空表示在回收站里，所有读取路径都要过滤掉
     deletedAt: v.optional(v.number()),
+    // AI 新建但尚未被用户接受的文件；UI 查询过滤，AI 工具可见
+    draft: v.optional(v.boolean()),
   })
     .index("by_project", ["projectId"])
     .index("by_parent", ["parentId"])
@@ -62,6 +64,19 @@ export default defineSchema({
     projectId: v.id("projects"),
     fileId: v.id("files"),
     conversationId: v.optional(v.id("conversations")),
+    // 缺省视为 update，兼容旧数据
+    kind: v.optional(
+      v.union(
+        v.literal("create"),
+        v.literal("update"),
+        v.literal("delete"),
+        v.literal("rename")
+      )
+    ),
+    newName: v.optional(v.string()),
+    affectedCount: v.optional(v.number()),
+    // 同一轮/同一批提案，用于“全部接受/拒绝”
+    batchId: v.optional(v.string()),
     baseVersion: v.number(),
     beforeContent: v.string(),
     afterContent: v.string(),
@@ -73,7 +88,8 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_project_status", ["projectId", "status"])
-    .index("by_file_status", ["fileId", "status"]),
+    .index("by_file_status", ["fileId", "status"])
+    .index("by_batch_status", ["batchId", "status"]),
 
   messages: defineTable({
     conversationId: v.id("conversations"),

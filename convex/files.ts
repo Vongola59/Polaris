@@ -24,7 +24,7 @@ export const getFiles = query({
       .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
       .collect();
 
-    return files.filter((file) => !file.deletedAt);
+    return files.filter((file) => !file.deletedAt && !file.draft);
   },
 });
 
@@ -35,7 +35,7 @@ export const getFile = query({
 
     const file = await ctx.db.get("files", args.id);
 
-    if (!file || file.deletedAt) {
+    if (!file || file.deletedAt || file.draft) {
       return null;
     }
 
@@ -68,7 +68,7 @@ export const getFilePath = query({
 
     const file = await ctx.db.get("files", args.id);
 
-    if (!file || file.deletedAt) {
+    if (!file || file.deletedAt || file.draft) {
       return [];
     }
 
@@ -89,7 +89,7 @@ export const getFilePath = query({
       const file = (await ctx.db.get("files", currentId)) as
         | Doc<"files">
         | undefined;
-      if (!file || file.deletedAt) return [];
+      if (!file || file.deletedAt || file.draft) return [];
 
       path.unshift({ _id: file._id, name: file.name });
       currentId = file.parentId;
@@ -128,7 +128,7 @@ export const getFolderContents = query({
 
     // Sort: folders first, then files, alphabetically within each group
     return files
-      .filter((file) => !file.deletedAt)
+      .filter((file) => !file.deletedAt && !file.draft)
       .sort((a, b) => {
       // Folders come before files
       if (a.type === "folder" && b.type === "file") return -1;
