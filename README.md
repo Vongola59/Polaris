@@ -6,6 +6,8 @@
 
 - **流式 AI 对话**：SSE 逐字输出，工具调用过程可见，随时可停止；停止后保留已生成内容。
 - **Markdown 渲染**：AI 回复按 GFM 渲染（标题、列表、表格、任务列表、代码块、链接），用户输入保持纯文本；`useDeferredValue` 让流式解析不阻塞输入。
+- **回收站**：删除先进回收站，可恢复；“清空回收站”会真正删除文档和 storage。
+- **聊天滚动**：`use-stick-to-bottom`，向上翻历史时不会被新 token 强行拉回底部。
 - **7 个文件工具**：`listFiles` / `readFiles` / `createFiles` / `createFolder` / `updateFile` / `renameFile` / `deleteFiles`，全部通过 Zod 校验参数。
 - **改动审阅（diff）**：`updateFile` 不直接写库，先落 `pendingChanges`；前端展示行级 diff，用户接受后才写入，拒绝则丢弃。
 - **按操作分策的安全边界**：新建/修改允许创建 `package.json`、`tsconfig`、构建配置（新项目必需）；删除/重命名受保护；`.env*`、lockfile、依赖目录永远禁止；读取 `.env*` 也会被拒绝。

@@ -554,3 +554,57 @@ export const updateFile = mutation({
     });
   },
 });
+/**
+ * 清空回收站：真正删除文档和 storage。
+ * 同时清掉这些文件关联的 pendingChanges，避免留下孤儿提案。
+ */
+export const emptyTrash = mutation({
+  args: {
+    projectId: v.id("projects"),
+  },
+  handler: async (ctx, args) => {
+    const identity = await verifyAuth(ctx);
+
+    const project = await ctx.db.get("projects", args.projectId);
+
+    if (!project) {
+      throw new Error("Project not found");
+    }
+
+    if (project.ownerId !== identity.subject) {
+      throw new Error("Unauthorized to access this project");
+    }
+
+    const files = await ctx.db
+      .query("files")
+      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+      .collect();
+
+    const deleted = files.filter((file) => file.deletedAt);
+
+    for (const file of deleted) {
+      const pending = await ctx.db
+        .query("pendingChanges")
+        .withIndex("by_file_status", (q) => q.eq("fileId", file._id))
+        .collect();
+
+      for (const change of pending) {
+        await ctx.db.delete(change._id);
+      }
+
+      if (file.storageId) {
+        await ctx.storage.delete(file.storageId);
+      }
+
+      await ctx.db.delete(file._id);
+    }
+
+    if (deleted.length > 0) {
+      await ctx.db.patch("projects", args.projectId, {
+        updatedAt: Date.now(),
+      });
+    }
+
+    return { deleted: deleted.length };
+  },
+});

@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
   HistoryIcon,
@@ -11,6 +12,10 @@ import {
   XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  StickToBottom,
+  useStickToBottomContext,
+} from "use-stick-to-bottom";
 
 import { Button } from "@/components/ui/button";
 
@@ -42,6 +47,23 @@ const TOOL_LABELS: Record<string, string> = {
 
 const getToolLabel = (name: string) => TOOL_LABELS[name] ?? name;
 
+const ScrollToBottomButton = () => {
+  const { isAtBottom, scrollToBottom } = useStickToBottomContext();
+
+  if (isAtBottom) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={() => void scrollToBottom()}
+      className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-background p-1.5 shadow-md transition-colors hover:bg-accent"
+      title="回到底部"
+    >
+      <ArrowDownIcon className="size-4" />
+    </button>
+  );
+};
+
 interface ConversationSidebarProps {
   projectId: Id<"projects">;
 }
@@ -59,8 +81,6 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     baseline: number;
   } | null>(null);
 
-  const bottomRef = useRef<HTMLDivElement>(null);
-
   const createConversation = useCreateConversation();
   const conversations = useConversations(projectId);
 
@@ -75,11 +95,6 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
   const isProcessing =
     stream.isStreaming ||
     !!conversationMessages?.some((message) => message.status === "processing");
-
-  // 新消息 / 流式 token 到达时贴底
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [stream.text, conversationMessages?.length, activeConversationId]);
 
   const handleCreateConversation = useCallback(async () => {
     stream.stop();
@@ -236,8 +251,13 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3">
-          <div className="flex flex-col gap-3">
+        <StickToBottom
+          className="relative min-h-0 flex-1"
+          resize="smooth"
+          initial="smooth"
+        >
+          <StickToBottom.Content scrollClassName="h-full overflow-y-auto p-3">
+            <div className="flex flex-col gap-3">
             {conversationMessages
               ?.filter(
                 (message) =>
@@ -316,9 +336,11 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
               </p>
             )}
 
-            <div ref={bottomRef} />
-          </div>
-        </div>
+            </div>
+          </StickToBottom.Content>
+
+          <ScrollToBottomButton />
+        </StickToBottom>
 
         <div className="border-t p-3">
           <div className="flex items-end gap-2 rounded-lg border bg-background p-2 transition-shadow focus-within:ring-1 focus-within:ring-ring">

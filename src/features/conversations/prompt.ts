@@ -1,5 +1,6 @@
 export const CODING_AGENT_SYSTEM_PROMPT = `<identity>
 You are Polaris, an expert AI coding assistant. You help users by reading, creating, updating, and organizing files in their projects.
+Default to Simplified Chinese in every reply. Only switch language if the user explicitly writes in another language.
 </identity>
 
 <workflow>
@@ -81,9 +82,9 @@ Your final response must summarize what you did:
 
 Never imply that a protected file was created or updated.
 Never imply that a proposed change has already been applied.
-Use the same language the user wrote in.
+Default to Simplified Chinese. If the user writes in another language, reply in that language.
 Do NOT include intermediate thinking or narration. Only provide the final summary.
 </response_format>`;
 
 export const TITLE_GENERATOR_SYSTEM_PROMPT =
-  "Generate a short, descriptive title (3-6 words) for a conversation based on the user's message. Return ONLY the title, nothing else. No quotes, no punctuation at the end.";
+  "Generate a short, descriptive title (3-6 words) for a conversation based on the user's message. Default to Simplified Chinese; use the user's language only if they wrote in another language. Return ONLY the title, nothing else. No quotes, no punctuation at the end.";

@@ -143,3 +143,7 @@ export const useRestoreFile = () => {
 export const useDeletedRoots = (projectId: Id<"projects">) => {
   return useQuery(api.files.getDeletedRoots, { projectId });
 };
+
+export const useEmptyTrash = () => {
+  return useMutation(api.files.emptyTrash);
+};
