@@ -1,7 +1,11 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 
-import { useFile, useUpdateFile } from "@/features/projects/hooks/use-files";
+import {
+  useFile,
+  useFiles,
+  useUpdateFile,
+} from "@/features/projects/hooks/use-files";
 
 import { CodeEditor } from "./code-editor";
 import { useEditor } from "../hooks/use-editor";
@@ -15,8 +19,9 @@ const DEBOUNCE_MS = 1500;
 const MAX_REMEMBERED_SAVES = 3;
 
 export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
-  const { activeTabId } = useEditor(projectId);
+  const { activeTabId, openFile } = useEditor(projectId);
   const activeFile = useFile(activeTabId);
+  const projectFiles = useFiles(projectId);
   const updateFile = useUpdateFile();
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -31,8 +36,22 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
     message: string;
   } | null>(null);
 
-  const isActiveFileBinary = activeFile && activeFile.storageId;
-  const isActiveFileText = activeFile && !activeFile.storageId;
+  // 文件夹不应该进编辑器：历史 tab 里可能残留文件夹 ID，
+  // 不挡住的话 CodeMirror 会挂载一个空文档，看起来就是“编辑器空白”。
+  const isActiveFileBinary =
+    activeFile?.type === "file" && Boolean(activeFile.storageId);
+  const isActiveFileText = activeFile?.type === "file" && !activeFile.storageId;
+
+  // 没有打开任何 tab 时自动打开第一个文件：
+  // 否则 AI 刚生成完文件，右侧仍然是一块空白，用户会以为没生成成功。
+  useEffect(() => {
+    if (activeTabId) return;
+
+    const firstFile = projectFiles?.find((file) => file.type === "file");
+    if (firstFile) {
+      openFile(firstFile._id, { pinned: false });
+    }
+  }, [activeTabId, openFile, projectFiles]);
 
   // Cleanup pending debounced updates on unmount or file change
   useEffect(() => {
@@ -77,7 +96,7 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
       {activeTabId && <FileBreadcrumbs projectId={projectId} />}
       <div className="flex-1 min-h-0 bg-background">
         {!activeFile && (
-          <div className="size-full flex items-center justify-center">
+          <div className="flex size-full flex-col items-center justify-center gap-3">
             <Image
               src="/logo-alt.svg"
               alt="Polaris"
@@ -85,6 +104,13 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
               height={50}
               className="opacity-25"
             />
+            <p className="text-xs text-muted-foreground">
+              {projectFiles === undefined
+                ? "正在加载文件…"
+                : projectFiles.length === 0
+                  ? "还没有文件，让右侧 AI 创建第一个文件"
+                  : "正在打开文件…"}
+            </p>
           </div>
         )}
         {isActiveFileText && (
@@ -125,6 +151,13 @@ export const EditorView = ({ projectId }: { projectId: Id<"projects"> }) => {
               }}
             />
           </>
+        )}
+        {activeFile?.type === "folder" && (
+          <div className="flex size-full flex-col items-center justify-center gap-2">
+            <p className="text-sm text-muted-foreground">
+              这是一个文件夹，请从左侧选择一个文件
+            </p>
+          </div>
         )}
         {isActiveFileBinary && (
           <div className="size-full flex items-center justify-center">
