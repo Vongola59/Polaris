@@ -18,7 +18,8 @@ import { validateFileContent, formatValidationResult } from "./validate-code";
 import type { ToolContext } from "./types";
 
 const filesSchema = z.object({
-  parentId: z.string(),
+  parentId: z.string().optional(),
+  parentPath: z.string().optional(),
   files: z
     .array(
       z.object({
@@ -36,12 +37,17 @@ export const createCreateFilesTool = ({
 }: ToolContext) =>
   tool({
     description:
-      "Propose creating multiple files in the same folder. Nothing is visible to the user until they review and accept the batch. Use this to batch-create files that share the same parent folder.",
+      "Propose creating files. Use parentPath (for example \"src/components\") and missing folders are created automatically in the same batch. Nothing is visible until the user accepts. Prefer this over createFolder + createFiles.",
     inputSchema: z.object({
       parentId: z
         .string()
+        .optional()
+        .describe("Optional parent folder ID. Prefer parentPath for nested folders."),
+      parentPath: z
+        .string()
+        .optional()
         .describe(
-          "The ID of the parent folder. Use empty string for root level. Must be a valid folder ID from listFiles."
+          "Folder path such as \"src/components\". Missing folders are created automatically as drafts in the same batch. Use empty string for root."
         ),
       files: z
         .array(
@@ -58,29 +64,9 @@ export const createCreateFilesTool = ({
         return `Error: ${parsed.error.issues[0].message}`;
       }
 
-      const { parentId, files } = parsed.data;
+      const { parentId, parentPath, files } = parsed.data;
 
       try {
-        let resolvedParentId: Id<"files"> | undefined;
-
-        if (parentId && parentId !== "") {
-          try {
-            resolvedParentId = parentId as Id<"files">;
-            const parentFolder = await convex.query(api.system.getFileById, {
-              internalKey,
-              fileId: resolvedParentId,
-            });
-            if (!parentFolder) {
-              return `Error: Parent folder with ID "${parentId}" not found. Use listFiles to get valid folder IDs.`;
-            }
-            if (parentFolder.type !== "folder") {
-              return `Error: The ID "${parentId}" is a file, not a folder. Use a folder ID as parentId.`;
-            }
-          } catch {
-            return `Error: Invalid parentId "${parentId}". Use listFiles to get valid folder IDs, or use empty string for root level.`;
-          }
-        }
-
         if (files.length > MAX_BATCH_FILES) {
           return `Error: too many files in one call (${files.length}). Max ${MAX_BATCH_FILES}; split into multiple calls.`;
         }
@@ -119,10 +105,90 @@ export const createCreateFilesTool = ({
 
         const created: string[] = [];
         const failed: string[] = [];
+        const createdFolders: string[] = [];
         const projectFiles = await convex.query(api.system.getProjectFiles, {
           internalKey,
           projectId,
         });
+
+        let resolvedParentId: Id<"files"> | undefined;
+
+        if (parentPath !== undefined && parentPath !== "") {
+          const segments = parentPath
+            .split("/")
+            .map((segment) => segment.trim())
+            .filter(Boolean);
+
+          if (segments.length === 0) {
+            return "Error: parentPath is empty";
+          }
+
+          let currentParent: Id<"files"> | undefined;
+
+          for (const segment of segments) {
+            const nameError = validateEntryName(segment);
+            if (nameError) {
+              return `Error: invalid parentPath segment "${segment}": ${nameError}`;
+            }
+
+            const existingFolder = projectFiles.find(
+              (item) =>
+                !item.deletedAt &&
+                item.type === "folder" &&
+                item.name === segment &&
+                item.parentId === currentParent
+            );
+
+            if (existingFolder) {
+              currentParent = existingFolder._id;
+              continue;
+            }
+
+            const conflict = projectFiles.find(
+              (item) =>
+                !item.deletedAt &&
+                item.type === "file" &&
+                item.name === segment &&
+                item.parentId === currentParent
+            );
+
+            if (conflict) {
+              return `Error: "${segment}" already exists as a file, cannot create a folder with that name`;
+            }
+
+            const proposal = await convex.mutation(
+              api.pending_changes.proposeCreate,
+              {
+                internalKey,
+                projectId,
+                name: segment,
+                content: "",
+                type: "folder",
+                parentId: currentParent,
+                batchId,
+              }
+            );
+
+            createdFolders.push(segment);
+            currentParent = proposal.fileId;
+          }
+
+          resolvedParentId = currentParent;
+        } else if (parentId && parentId !== "") {
+          const parentFolder = projectFiles.find(
+            (item) => item._id === (parentId as Id<"files">)
+          );
+
+          if (!parentFolder) {
+            return `Error: Parent folder with ID "${parentId}" not found. Use listFiles to get valid folder IDs.`;
+          }
+
+          if (parentFolder.type !== "folder") {
+            return `Error: The ID "${parentId}" is a file, not a folder. Use a folder ID as parentId.`;
+          }
+
+          resolvedParentId = parentFolder._id;
+        }
 
         for (const file of files) {
           const existing = projectFiles.find(
@@ -190,6 +256,9 @@ export const createCreateFilesTool = ({
         let response = `Proposed ${created.length} file(s)`;
         if (created.length > 0) {
           response += `: ${created.join(", ")}`;
+        }
+        if (createdFolders.length > 0) {
+          response += `. Folders proposed: ${createdFolders.join("/")}`;
         }
         if (failed.length > 0) {
           response += `. Failed: ${failed.join(", ")}`;

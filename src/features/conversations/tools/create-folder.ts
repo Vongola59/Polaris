@@ -64,7 +64,10 @@ export const createCreateFolderTool = ({
           }
         );
 
-        return `Folder creation proposed (fileId: ${proposal.fileId}). Nothing is visible yet — the user must review and accept it.`;
+        return [
+          `Folder creation proposed (fileId: ${proposal.fileId}). Nothing is visible yet — the user must review and accept it.`,
+          `If the user asked for files inside this folder, call createFiles now with parentPath or this fileId. Do not stop after creating the folder.`,
+        ].join(" ");
       } catch (error) {
         return `Error creating folder: ${
           error instanceof Error ? error.message : "Unknown error"
