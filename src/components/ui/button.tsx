@@ -19,7 +19,9 @@ const buttonVariants = cva(
           "border-3 border-border shadow-raised bg-linear-to-tl from-muted/5 to-muted/25 hover:opacity-90 active:shadow-inset active:scale-97",
         secondary:
           "border-3 border-border shadow-raised bg-linear-to-tl text-secondary-foreground from-secondary/5 to-secondary/25 hover:opacity-90 active:shadow-inset active:scale-97",
-        highlight: "bg-transparent hover:bg-accent-foreground/5",
+        // 首页的 3D 卡片按钮：保留 raised/inset 的立体感
+        highlight:
+          "border-3 border-border shadow-raised bg-background text-foreground hover:bg-accent/10 active:shadow-inset active:scale-97",
         ghost: "hover:bg-accent hover:text-accent-foreground",
         link: "text-primary underline-offset-4 hover:underline",
         // 编辑页（工具层）用的扁平变体

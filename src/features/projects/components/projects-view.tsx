@@ -69,7 +69,7 @@ export const ProjectsView = () => {
               <Button
                 variant="highlight"
                 onClick={() => setNewProjectDialogOpen(true)}
-                className="h-24 md:h-32 items-start justify-start p-4 md:p-6 bg-background border-2 border-b-4 active:border-b-2 flex flex-col gap-4 md:gap-8 rounded-lg md:rounded-xl shadow-lg active:translate-y-0.5 transition-all"
+                className="h-24 md:h-32 items-start justify-start p-4 md:p-6 border-2 border-b-4 active:border-b-2 flex flex-col gap-4 md:gap-8 rounded-lg md:rounded-xl active:translate-y-0.5 transition-all"
               >
                 <div className="flex items-center justify-between w-full">
                   <SparkleIcon className="size-4 md:size-6 text-primary" />
