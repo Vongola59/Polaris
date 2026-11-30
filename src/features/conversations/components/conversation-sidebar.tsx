@@ -75,6 +75,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     useState<Id<"conversations"> | null>(null);
   const [pastConversationsOpen, setPastConversationsOpen] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [mode, setMode] = useState<"chat" | "edit">("edit");
   const stickToBottomRef = useRef<StickToBottomContext>(null);
   /** 本地先渲染的用户消息：发出即显示，等 Convex 回包后隐藏 */
   const [pendingMessage, setPendingMessage] = useState<{
@@ -121,6 +122,11 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
 
   const activeTool =
     [...stream.tools].reverse().find((tool) => tool.status === "start") ?? null;
+
+  const claimsChange =
+    /(已(创建|新增|修改|删除|重命名|完成)|created|updated|deleted|renamed|ready to use)/i.test(
+      stream.text
+    );
 
   const handleCreateConversation = useCallback(async () => {
     stream.stop();
@@ -201,7 +207,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     });
 
     setInput("");
-    await stream.send({ conversationId, projectId, message });
+    await stream.send({ conversationId, projectId, message, mode });
   }, [
     input,
     activeConversationId,
@@ -209,6 +215,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
     projectId,
     stream,
     conversationMessages,
+    mode,
   ]);
 
   // 「用一句话新建项目」跳转过来后，自动发第一条消息
@@ -233,6 +240,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
         conversationId: data.conversationId,
         projectId,
         message: data.prompt,
+        mode: "edit",
       });
     } catch {
       sessionStorage.removeItem(INITIAL_PROMPT_STORAGE_KEY);
@@ -363,6 +371,17 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
               </div>
             )}
 
+            {!stream.isStreaming &&
+              stream.lastMode === "edit" &&
+              stream.didWrite === false &&
+              !stream.error && (
+                <div className="ml-8 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                  {claimsChange
+                    ? "AI 声称已修改，但本次没有调用写工具，文件未变更。"
+                    : "本次没有调用写工具，未修改任何文件。"}
+                </div>
+              )}
+
             {stream.error && (
               <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 {stream.error}
@@ -382,6 +401,34 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
         </StickToBottom>
 
         <div className="border-t p-3">
+          <div className="mb-1.5 flex items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant={mode === "edit" ? "primary" : "subtle"}
+              className="h-6 px-2 text-[11px]"
+              onClick={() => setMode("edit")}
+              disabled={stream.isStreaming}
+            >
+              编辑
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={mode === "chat" ? "primary" : "subtle"}
+              className="h-6 px-2 text-[11px]"
+              onClick={() => setMode("chat")}
+              disabled={stream.isStreaming}
+            >
+              问答
+            </Button>
+            <span className="ml-1 text-[10px] text-muted-foreground">
+              {mode === "edit"
+                ? "调用工具修改项目，改动需审阅"
+                : "纯文本回答，不修改文件"}
+            </span>
+          </div>
+
           <div className="flex items-end gap-2 rounded-lg border bg-background p-2 transition-shadow focus-within:ring-1 focus-within:ring-ring">
             <textarea
               value={input}
@@ -392,7 +439,9 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
                   void handleSubmit();
                 }
               }}
-              placeholder="Ask Polaris anything..."
+              placeholder={
+                mode === "edit" ? "描述你想改的代码…" : "问点关于项目的问题…"
+              }
               rows={2}
               disabled={stream.isStreaming}
               className="max-h-40 min-h-12 flex-1 resize-none bg-transparent px-1 py-1 text-sm outline-none disabled:opacity-60"
@@ -428,7 +477,11 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
           </div>
 
           <p className="mt-1.5 px-1 text-[10px] text-muted-foreground">
-            {isProcessing ? "生成中，可随时停止" : "Enter 发送 · Shift+Enter 换行"}
+            {isProcessing
+              ? "生成中，可随时停止"
+              : mode === "edit"
+                ? "编辑模式 · Enter 发送"
+                : "问答模式 · Enter 发送"}
           </p>
         </div>
       </div>

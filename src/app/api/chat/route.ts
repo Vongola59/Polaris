@@ -4,12 +4,12 @@ import { auth } from "@clerk/nextjs/server";
 import { generateText, stepCountIs, streamText, type ModelMessage } from "ai";
 
 import {
+  CHAT_SYSTEM_PROMPT,
   CODING_AGENT_SYSTEM_PROMPT,
   TITLE_GENERATOR_SYSTEM_PROMPT,
 } from "@/features/conversations/prompt";
 import { DEFAULT_CONVERSATION_TITLE } from "@/features/conversations/constants";
 import { createProjectTools } from "@/features/conversations/tools";
-import { classifyNeedsWrite } from "@/features/conversations/server/intent";
 import { activeStreams } from "@/features/conversations/server/active-streams";
 import { getBailianModel } from "@/lib/ai";
 import { convex } from "@/lib/convex-client";
@@ -24,6 +24,8 @@ const requestSchema = z.object({
   conversationId: z.string(),
   projectId: z.string(),
   message: z.string().min(1),
+  // 显式模式：问答不挂工具，编辑强制工具。默认编辑，兼容旧客户端。
+  mode: z.enum(["chat", "edit"]).default("edit"),
 });
 
 // createFolder 只是准备动作，不算“写完了”；要等到真正写内容才放开 auto
@@ -44,10 +46,29 @@ const TOOL_PROGRESS_LABELS: Record<string, string> = {
   deleteFiles: "删除文件",
 };
 
+const isWriteSuccess = (toolName: string, output: unknown): boolean => {
+  const text = String(output ?? "");
+
+  if (!text || text.startsWith("Error")) return false;
+
+  switch (toolName) {
+    case "createFiles":
+      return /Proposed [1-9]\d* file/.test(text);
+    case "updateFile":
+      return text.startsWith("Proposal created") || text.startsWith("Proposal for");
+    case "deleteFiles":
+      return text.startsWith("Deletion proposals created") || text.startsWith("Draft items were removed");
+    case "renameFile":
+      return text.startsWith("Rename proposed") || text.startsWith("Draft renamed");
+    default:
+      return false;
+  }
+};
+
 type StreamEvent =
   | { type: "text"; delta: string }
   | { type: "tool"; name: string; status: "start" | "done" | "error" }
-  | { type: "done"; messageId: string }
+  | { type: "done"; messageId: string; wrote: boolean }
   | { type: "error"; message: string };
 
 export async function POST(request: Request) {
@@ -81,7 +102,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const { conversationId, projectId, message } = parsed.data;
+  const { conversationId, projectId, message, mode } = parsed.data;
 
   // 模型未配置时尽早失败，避免留下一条永远 processing 的占位消息
   let model;
@@ -201,15 +222,14 @@ export async function POST(request: Request) {
       })();
     }
 
-    const tools = createProjectTools({
-      internalKey,
-      projectId: projectId as Id<"projects">,
-      batchId: assistantMessageId,
-    });
-
-    // 只有“确实要改代码”的请求才强制工具；纯建议/解释走 auto，
-    // 避免多一轮 list/read、多烧 token，甚至生成不需要的提案。
-    const forceToolCalls = await classifyNeedsWrite(model, message);
+    const tools =
+      mode === "edit"
+        ? createProjectTools({
+            internalKey,
+            projectId: projectId as Id<"projects">,
+            batchId: assistantMessageId,
+          })
+        : undefined;
 
     // 客户端断开、跑满 120s、或用户点「停止」都会中止。
     // maxDuration 只在 Vercel 生效，自托管时靠 timeout + 取消接口兜底。
@@ -224,7 +244,7 @@ export async function POST(request: Request) {
 
     const result = streamText({
       model,
-      system: CODING_AGENT_SYSTEM_PROMPT,
+      system: mode === "edit" ? CODING_AGENT_SYSTEM_PROMPT : CHAT_SYSTEM_PROMPT,
       messages,
       tools,
       stopWhen: stepCountIs(20),
@@ -232,27 +252,24 @@ export async function POST(request: Request) {
       temperature: 0.2,
       // qwen-plus 在 auto 模式下经常“叙述”工具调用而不真正调用。
       // 在出现第一个写工具之前强制 required；之后恢复 auto 让它总结。
-      prepareStep: ({ stepNumber, steps }) => {
-        if (!forceToolCalls) {
-          return {};
-        }
+      prepareStep:
+        mode === "edit"
+          ? ({ stepNumber, steps }) => {
+              const hasWrite = steps.some((step) =>
+                step.toolResults.some(
+                  (result) =>
+                    WRITE_TOOL_NAMES.has(result.toolName) &&
+                    isWriteSuccess(result.toolName, result.output)
+                )
+              );
 
-        // 只看“成功执行”的写工具结果：工具返回 Error 时继续强制，
-        // 避免模型在一次失败调用后直接宣布完成。
-        const hasWrite = steps.some((step) =>
-          step.toolResults.some(
-            (result) =>
-              WRITE_TOOL_NAMES.has(result.toolName) &&
-              !String(result.output ?? "").startsWith("Error")
-          )
-        );
+              if (hasWrite || stepNumber >= 6) {
+                return {};
+              }
 
-        if (hasWrite || stepNumber >= 6) {
-          return {};
-        }
-
-        return { toolChoice: "required" as const };
-      },
+              return { toolChoice: "required" as const };
+            }
+          : undefined,
       abortSignal,
     });
 
@@ -282,6 +299,7 @@ export async function POST(request: Request) {
       async start(controller) {
         let text = "";
         let toolResultCount = 0;
+        let didWrite = false;
         let lastPersistedAt = 0;
         let finished = false;
 
@@ -323,6 +341,14 @@ export async function POST(request: Request) {
               }
               case "tool-result": {
                 toolResultCount += 1;
+
+                if (
+                  WRITE_TOOL_NAMES.has(part.toolName) &&
+                  isWriteSuccess(part.toolName, part.output)
+                ) {
+                  didWrite = true;
+                }
+
                 send({
                   type: "tool",
                   name: part.toolName,
@@ -376,7 +402,7 @@ export async function POST(request: Request) {
             abortSignal.aborted ? "cancelled" : "completed"
           );
           finished = true;
-          send({ type: "done", messageId: assistantMessageId });
+          send({ type: "done", messageId: assistantMessageId, wrote: didWrite });
         } catch (error) {
           const aborted = abortSignal.aborted;
           const fallback = aborted
@@ -391,7 +417,7 @@ export async function POST(request: Request) {
               message:
                 error instanceof Error ? error.message : "生成失败，请稍后重试。",
             });
-            send({ type: "done", messageId: assistantMessageId });
+            send({ type: "done", messageId: assistantMessageId, wrote: didWrite });
           }
         } finally {
           activeStreams.delete(assistantMessageId);

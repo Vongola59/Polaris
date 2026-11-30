@@ -11,13 +11,16 @@ export type ToolStatus = {
 type StreamEvent =
   | { type: "text"; delta: string }
   | { type: "tool"; name: string; status: ToolStatus["status"] }
-  | { type: "done"; messageId: string }
+  | { type: "done"; messageId: string; wrote: boolean }
   | { type: "error"; message: string };
+
+export type ChatMode = "chat" | "edit";
 
 interface SendOptions {
   conversationId: string;
   projectId: string;
   message: string;
+  mode: ChatMode;
 }
 
 /**
@@ -32,6 +35,10 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
   const [tools, setTools] = useState<ToolStatus[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 本次请求的模式；用于判断“编辑模式却没写入” */
+  const [lastMode, setLastMode] = useState<ChatMode | null>(null);
+  /** 以服务端工具结果为准：是否真的产生了写入/提案 */
+  const [didWrite, setDidWrite] = useState<boolean | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const toolSeqRef = useRef(0);
@@ -51,9 +58,11 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
     textRef.current = "";
     setTools([]);
     setError(null);
+    setDidWrite(null);
+    setLastMode(null);
   }, []);
 
-  const send = useCallback(async ({ conversationId, projectId, message }: SendOptions) => {
+  const send = useCallback(async ({ conversationId, projectId, message, mode }: SendOptions) => {
     // 同一时间只允许一条流；新请求先中止旧的
     abortRef.current?.abort();
 
@@ -65,13 +74,15 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
     setTools([]);
     toolSeqRef.current = 0;
     setError(null);
+    setDidWrite(null);
+    setLastMode(mode);
     setIsStreaming(true);
 
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId, projectId, message }),
+        body: JSON.stringify({ conversationId, projectId, message, mode }),
         signal: controller.signal,
       });
 
@@ -137,6 +148,8 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
                   return next;
                 });
               }
+            } else if (event.type === "done") {
+              setDidWrite(event.wrote);
             } else if (event.type === "error") {
               setError(event.message);
             }
@@ -165,6 +178,8 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
     tool: tools[tools.length - 1] ?? null,
     isStreaming,
     error,
+    lastMode,
+    didWrite,
     send,
     stop,
     reset,
