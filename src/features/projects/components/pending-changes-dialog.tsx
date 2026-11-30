@@ -63,13 +63,22 @@ export const PendingChangesDialog = ({
   const diff = useMemo(() => {
     if (!selected) return [];
     if (selected.kind === "delete" || selected.kind === "rename") return [];
-    return computeLineDiff(selected.beforeContent, selected.afterContent);
+    return computeLineDiff(
+      selected.currentContent ?? selected.beforeContent,
+      selected.afterContent
+    );
   }, [selected]);
 
   const stats = useMemo(() => getDiffStats(diff), [diff]);
 
   const selectedIsDirty = Boolean(
     selected && selectedKind === "update" && dirtyFileIds.has(selected.fileId)
+  );
+  const hasDirtyFiles = dirtyFileIds.size > 0;
+  const hasStaleChanges = Boolean(
+    changes?.some(
+      (change) => change.currentVersion !== change.baseVersion
+    )
   );
 
   const handleAccept = async () => {
@@ -79,9 +88,8 @@ export const PendingChangesDialog = ({
     setConflictMessage(null);
 
     try {
-      // 目标文件还有 debounce 中的本地修改时，先 flush。
-      // flush 会推进文件版本，accept 的版本校验随之失败 —— 这是期望行为：
-      // 宁可让 AI 提案变成冲突，也不能静默覆盖用户刚写的内容。
+      // 先把本地 debounce 中的内容保存，再重新计算 diff。
+      // 不直接接受：用户需要看到「最新保存版 → AI 提案」的差异后再决定。
       if (selectedIsDirty) {
         if (!flushPendingSave) {
           setConflictMessage("该文件有未保存内容，请先回到编辑器保存。");
@@ -96,6 +104,9 @@ export const PendingChangesDialog = ({
           );
           return;
         }
+
+        toast.success("已保存你的修改，请确认最新 diff 后再接受");
+        return;
       }
 
       const result = await acceptChange({ changeId: selected._id });
@@ -104,7 +115,7 @@ export const PendingChangesDialog = ({
         setConflictMessage(
           result.reason === "name-exists"
             ? "同名文件已经存在，请先重命名或删除现有文件，再重试。"
-            : "文件在提案生成后又被修改过（版本不一致）。建议拒绝这条提案，让 AI 基于最新内容重新生成。"
+            : "应用失败，请重试。"
         );
         return;
       }
@@ -207,8 +218,15 @@ export const PendingChangesDialog = ({
             <Button
               size="sm"
               variant="primary"
-              disabled={bulkBusy || busy}
+              disabled={bulkBusy || busy || hasDirtyFiles || hasStaleChanges}
               onClick={() => void handleAcceptAll()}
+              title={
+                hasDirtyFiles
+                  ? "请先在编辑器中保存未提交的修改"
+                  : hasStaleChanges
+                    ? "有文件在提案后更新过，请逐个审阅"
+                    : undefined
+              }
             >
               {bulkBusy ? "处理中…" : `全部接受（${changes.length}）`}
             </Button>
@@ -278,6 +296,13 @@ export const PendingChangesDialog = ({
                       "重命名提案"
                     ) : (
                       <>
+                        {selected &&
+                          selected.currentVersion !== selected.baseVersion && (
+                            <span className="mr-2 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                              提案基于 v{selected.baseVersion}，已对齐最新 v
+                              {selected.currentVersion}
+                            </span>
+                          )}
                         <span className="text-emerald-600 dark:text-emerald-400">
                           +{stats.additions}
                         </span>{" "}
@@ -322,7 +347,7 @@ export const PendingChangesDialog = ({
                         : isRename
                           ? "重命名"
                           : selectedIsDirty
-                            ? "保存并接受"
+                            ? "保存并查看"
                             : "接受"}
                   </Button>
                 </div>
@@ -330,7 +355,7 @@ export const PendingChangesDialog = ({
 
               {selectedIsDirty && (
                 <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                  该文件有未保存修改。接受时会先保存；如果 AI 提案基于旧版本，会提示冲突。
+                  该文件有未保存修改。先保存并查看最新 diff，再决定是否接受。
                 </div>
               )}
 

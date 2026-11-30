@@ -478,6 +478,8 @@ export const getByProject = query({
           affectedCount: change.affectedCount ?? 1,
           batchId: change.batchId ?? null,
           baseVersion: change.baseVersion,
+          currentVersion: file.version ?? 1,
+          currentContent: file.content ?? "",
           beforeContent: change.beforeContent,
           afterContent: change.afterContent,
           createdAt: change.createdAt,
@@ -530,17 +532,9 @@ const applyChange = async (
   ctx: MutationCtx,
   { change, file, project }: ChangeContext
 ) => {
+  // 接受时不再用版本号阻断：diff 会以当前最新内容为基准，
+  // 由用户判断是否覆盖。提案生成阶段的版本校验仍然保留。
   const currentVersion = file.version ?? 1;
-
-  if (currentVersion !== change.baseVersion) {
-    return {
-      ok: false as const,
-      conflict: true as const,
-      reason: "version" as const,
-      currentVersion,
-    };
-  }
-
   const kind = kindOf(change);
   const now = Date.now();
 
