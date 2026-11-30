@@ -9,7 +9,10 @@ import {
   TITLE_GENERATOR_SYSTEM_PROMPT,
 } from "@/features/conversations/prompt";
 import { DEFAULT_CONVERSATION_TITLE } from "@/features/conversations/constants";
-import { createProjectTools } from "@/features/conversations/tools";
+import {
+  createProjectTools,
+  createReadOnlyTools,
+} from "@/features/conversations/tools";
 import { activeStreams } from "@/features/conversations/server/active-streams";
 import { getBailianModel } from "@/lib/ai";
 import { convex } from "@/lib/convex-client";
@@ -222,14 +225,16 @@ export async function POST(request: Request) {
       })();
     }
 
+    const toolContext = {
+      internalKey,
+      projectId: projectId as Id<"projects">,
+      batchId: assistantMessageId,
+    };
+
     const tools =
       mode === "edit"
-        ? createProjectTools({
-            internalKey,
-            projectId: projectId as Id<"projects">,
-            batchId: assistantMessageId,
-          })
-        : undefined;
+        ? createProjectTools(toolContext)
+        : createReadOnlyTools(toolContext);
 
     // 客户端断开、跑满 120s、或用户点「停止」都会中止。
     // maxDuration 只在 Vercel 生效，自托管时靠 timeout + 取消接口兜底。
@@ -269,7 +274,23 @@ export async function POST(request: Request) {
 
               return { toolChoice: "required" as const };
             }
-          : undefined,
+          : ({ stepNumber, steps }) => {
+              // 只读模式：强制先看文件结构，再允许读一个文件；
+              // 之后恢复 auto，让模型自己决定是否继续读。
+              const hasRead = steps.some((step) =>
+                step.toolResults.some(
+                  (result) =>
+                    result.toolName === "readFiles" &&
+                    !String(result.output ?? "").startsWith("Error")
+                )
+              );
+
+              if (hasRead || stepNumber >= 2) {
+                return {};
+              }
+
+              return { toolChoice: "required" as const };
+            },
       abortSignal,
     });
 

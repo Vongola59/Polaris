@@ -23,3 +23,9 @@ export const createProjectTools = (context: ToolContext) => ({
   renameFile: createRenameFileTool(context),
   deleteFiles: createDeleteFilesTool(context),
 });
+
+/** 聊天模式：只读工具，不暴露任何写操作 */
+export const createReadOnlyTools = (context: ToolContext) => ({
+  listFiles: createListFilesTool(context),
+  readFiles: createReadFilesTool(context),
+});

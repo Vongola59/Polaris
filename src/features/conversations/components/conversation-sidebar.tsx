@@ -425,7 +425,7 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
             <span className="ml-1 text-[10px] text-muted-foreground">
               {mode === "edit"
                 ? "调用工具修改项目，改动需审阅"
-                : "纯文本回答，不修改文件"}
+                : "可读文件，不修改项目"}
             </span>
           </div>
 
