@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react"
-import { Annotation, Transaction } from "@codemirror/state";
+import { Annotation } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { indentWithTab } from "@codemirror/commands";
@@ -114,9 +114,9 @@ export const CodeEditor = ({
         anchor: Math.min(selection.anchor, max),
         head: Math.min(selection.head, max),
       },
-      // 同步动作不进撤销栈：用户按 Cmd+Z 应该撤销自己敲的字，
-      // 而不是撤销一次「AI 改文件」。
-      annotations: [externalSync.of(true), Transaction.addToHistory.of(false)],
+      // 外部内容按普通编辑写入撤销历史：用户可以用 Cmd+Z 撤销 AI 改动。
+      // annotation 只用于阻止这次合并再触发 onChange 回写。
+      annotations: [externalSync.of(true)],
     });
   }, [externalValue]);
 
