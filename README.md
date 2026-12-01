@@ -13,7 +13,7 @@
 - **改动审阅（diff）**：创建、修改、删除、重命名都先落 `pendingChanges`；前端展示 diff / 删除项 / 重命名，用户接受后才生效，支持按批次全部接受或拒绝。
 - **审批式安全边界**：没有文件名白名单；新建先进入隐藏 draft，修改/删除/重命名进入待审队列。`.env` 读取与 lockfile 写入只靠 prompt 约束，不再按文件名拦截。
 - **写入校验**：TypeScript 语法门禁；生成提案时用文件版本号避免 AI 基于过期内容，冲突内容回喂模型重写，连续 3 次让路；接受时不再阻断，而是用最新保存版重新做 diff，由用户确认是否覆盖。
-- **CodeMirror 6 编辑器**：多语言高亮、行内补全、选中代码快捷改写、Minimap、缩进标记；外部写入不会污染撤销栈。
+- **CodeMirror 6 基础编辑**：JS/TS/HTML/CSS/JSON 语法高亮、行号、括号匹配、撤销/重做；不提供行内补全、选中改写、Minimap 或搜索面板。
 - **文件树与多标签**：预览/固定双模式，Zustand 按 `projectId` 分片，支持多用户持久化恢复。
 - **实时数据**：Convex 订阅，AI 落库后编辑器自动回流。
 
@@ -105,8 +105,6 @@ DASHSCOPE_API_KEY=
 src/
 ├── app/
 │   ├── api/chat/route.ts              # 流式 AI 入口
-│   ├── api/quick-edit/route.ts        # 选中代码改写
-│   ├── api/suggestion/route.ts        # 行内补全
 │   └── projects/[projectId]/          # 编辑器页 + loading/error 边界
 ├── features/
 │   ├── conversations/
