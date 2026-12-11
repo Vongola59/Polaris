@@ -63,11 +63,15 @@ export const PendingChangesDialog = ({
   const diff = useMemo(() => {
     if (!selected) return [];
     if (selected.kind === "delete" || selected.kind === "rename") return [];
-    return computeLineDiff(
-      selected.currentContent ?? selected.beforeContent,
-      selected.afterContent
-    );
-  }, [selected]);
+
+    // 对比基准的选取规则：
+    // - 新建：从空文件算起，得到完整的“新增”diff。
+    // - 修改：用文件当前内容做基准，展示“接受后文件实际会变成什么样”。
+    //   提案基于的版本落后时，这里也就自然包含了用户后来的改动（会被覆盖）。
+    const baseContent = isCreate ? "" : selected.currentContent;
+
+    return computeLineDiff(baseContent, selected.afterContent);
+  }, [selected, isCreate]);
 
   const stats = useMemo(() => getDiffStats(diff), [diff]);
 
@@ -75,11 +79,6 @@ export const PendingChangesDialog = ({
     selected && selectedKind === "update" && dirtyFileIds.has(selected.fileId)
   );
   const hasDirtyFiles = dirtyFileIds.size > 0;
-  const hasStaleChanges = Boolean(
-    changes?.some(
-      (change) => change.currentVersion !== change.baseVersion
-    )
-  );
 
   const handleAccept = async () => {
     if (!selected || busy) return;
@@ -109,9 +108,20 @@ export const PendingChangesDialog = ({
         return;
       }
 
-      const result = await acceptChange({ changeId: selected._id });
+      const result = await acceptChange({
+        changeId: selected._id,
+        // 只应用用户看到的那一版；期间文件又被保存过就让用户重新看 diff。
+        expectedVersion: selected.currentVersion,
+      });
 
       if (!result.ok) {
+        if (result.reason === "stale") {
+          setConflictMessage(
+            "文件在审阅期间又被修改，diff 已刷新为最新版本，请确认后再接受。"
+          );
+          return;
+        }
+
         setConflictMessage(
           result.reason === "name-exists"
             ? "同名文件已经存在，请先重命名或删除现有文件，再重试。"
@@ -160,14 +170,30 @@ export const PendingChangesDialog = ({
     setBulkBusy(true);
 
     try {
-      const result = await acceptAllChanges({ projectId });
-      toast.success(
-        `已接受 ${result.accepted} 项${
-          result.failed > 0 ? `，${result.failed} 项冲突` : ""
-        }`
-      );
+      const result = await acceptAllChanges({
+        projectId,
+        expectedVersions: (changes ?? []).map((change) => ({
+          changeId: change._id,
+          version: change.currentVersion,
+        })),
+      });
 
-      if (result.failed === 0) {
+      const skipped = [
+        result.stale > 0
+          ? `${result.stale} 项在审阅期间被修改，已跳过`
+          : null,
+        result.failed > 0 ? `${result.failed} 项冲突` : null,
+      ]
+        .filter(Boolean)
+        .join("；");
+
+      if (skipped) {
+        toast.warning(`已接受 ${result.accepted} 项；${skipped}`);
+      } else {
+        toast.success(`已接受 ${result.accepted} 项`);
+      }
+
+      if (result.failed === 0 && result.stale === 0) {
         onOpenChange(false);
       }
     } catch {
@@ -201,7 +227,8 @@ export const PendingChangesDialog = ({
         <DialogHeader>
           <DialogTitle>审阅 AI 改动</DialogTitle>
           <DialogDescription>
-            接受后才会写入文件；拒绝则丢弃这次提案。若期间你自己改过该文件，接受会因版本不一致而失败。
+            接受后才会写入文件；拒绝则丢弃这次提案。若文件在生成提案后被改过，
+            下方 diff 会以当前最新版本为基准；若接受时文件又变了，会提示你重新确认。
           </DialogDescription>
         </DialogHeader>
 
@@ -218,14 +245,12 @@ export const PendingChangesDialog = ({
             <Button
               size="sm"
               variant="primary"
-              disabled={bulkBusy || busy || hasDirtyFiles || hasStaleChanges}
+              disabled={bulkBusy || busy || hasDirtyFiles}
               onClick={() => void handleAcceptAll()}
               title={
                 hasDirtyFiles
                   ? "请先在编辑器中保存未提交的修改"
-                  : hasStaleChanges
-                    ? "有文件在提案后更新过，请逐个审阅"
-                    : undefined
+                  : undefined
               }
             >
               {bulkBusy ? "处理中…" : `全部接受（${changes.length}）`}
@@ -299,8 +324,8 @@ export const PendingChangesDialog = ({
                         {selected &&
                           selected.currentVersion !== selected.baseVersion && (
                             <span className="mr-2 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
-                              提案基于 v{selected.baseVersion}，已对齐最新 v
-                              {selected.currentVersion}
+                              提案基于 v{selected.baseVersion}，文件已到 v
+                              {selected.currentVersion}；diff 以最新版为基准
                             </span>
                           )}
                         <span className="text-emerald-600 dark:text-emerald-400">

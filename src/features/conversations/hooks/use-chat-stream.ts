@@ -11,7 +11,14 @@ export type ToolStatus = {
 type StreamEvent =
   | { type: "text"; delta: string }
   | { type: "tool"; name: string; status: ToolStatus["status"] }
-  | { type: "done"; messageId: string; wrote: boolean }
+  | {
+      type: "done";
+      messageId: string;
+      wrote: boolean;
+      truncated?: boolean;
+      finishReason?: string | null;
+      stepCount?: number;
+    }
   | { type: "error"; message: string };
 
 export type ChatMode = "chat" | "edit";
@@ -39,6 +46,9 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
   const [lastMode, setLastMode] = useState<ChatMode | null>(null);
   /** 以服务端工具结果为准：是否真的产生了写入/提案 */
   const [didWrite, setDidWrite] = useState<boolean | null>(null);
+  /** 本轮是否被硬边界截断：20 步上限或单步输出长度上限 */
+  const [truncated, setTruncated] = useState(false);
+  const [finishReason, setFinishReason] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const toolSeqRef = useRef(0);
@@ -60,6 +70,8 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
     setError(null);
     setDidWrite(null);
     setLastMode(null);
+    setTruncated(false);
+    setFinishReason(null);
   }, []);
 
   const send = useCallback(async ({ conversationId, projectId, message, mode }: SendOptions) => {
@@ -76,6 +88,8 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
     setError(null);
     setDidWrite(null);
     setLastMode(mode);
+    setTruncated(false);
+    setFinishReason(null);
     setIsStreaming(true);
 
     try {
@@ -150,6 +164,8 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
               }
             } else if (event.type === "done") {
               setDidWrite(event.wrote);
+              setTruncated(event.truncated ?? false);
+              setFinishReason(event.finishReason ?? null);
             } else if (event.type === "error") {
               setError(event.message);
             }
@@ -180,6 +196,8 @@ export const useChatStream = (options?: { onDone?: () => void }) => {
     error,
     lastMode,
     didWrite,
+    truncated,
+    finishReason,
     send,
     stop,
     reset,

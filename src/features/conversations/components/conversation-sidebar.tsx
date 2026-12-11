@@ -236,6 +236,11 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
       // 从 sessionStorage 同步一次外部状态，属于 mount 时的一次性同步
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setSelectedConversationId(data.conversationId);
+      setPendingMessage({
+        content: data.prompt,
+        conversationId: data.conversationId,
+        baseline: 0,
+      });
       void stream.send({
         conversationId: data.conversationId,
         projectId,
@@ -371,7 +376,17 @@ export const ConversationSidebar = ({ projectId }: ConversationSidebarProps) => 
               </div>
             )}
 
+            {!stream.isStreaming && stream.truncated && !stream.error && (
+              <div className="ml-8 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                {stream.finishReason === "length"
+                  ? "本轮输出达到长度上限，内容可能被截断，任务可能未完成。"
+                  : "已达到本轮执行步数上限，任务可能未完成。可发送“继续”接着做。"}
+                {" "}已生成的提案仍可在上方审阅。
+              </div>
+            )}
+
             {!stream.isStreaming &&
+              !stream.truncated &&
               stream.lastMode === "edit" &&
               stream.didWrite === false &&
               !stream.error && (

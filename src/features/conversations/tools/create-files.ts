@@ -207,21 +207,17 @@ export const createCreateFilesTool = ({
             }
 
             try {
-              const result = await convex.mutation(api.pending_changes.upsert, {
+              // 版本冲突不再在工具里处理：upsert 以提交时的最新文件为基准，
+              // 是否覆盖用户改动交给 diff 审阅。
+              await convex.mutation(api.pending_changes.upsert, {
                 internalKey,
                 projectId,
                 fileId: existing._id,
-                baseVersion: existing.version ?? 1,
-                beforeContent: existing.content ?? "",
                 afterContent: file.content,
                 batchId,
               });
 
-              if (result.ok) {
-                created.push(`${file.name}（更新）`);
-              } else {
-                failed.push(`${file.name}（版本冲突，请重新读取）`);
-              }
+              created.push(`${file.name}（更新）`);
             } catch (error) {
               failed.push(
                 `${file.name} (${

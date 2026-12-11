@@ -71,7 +71,15 @@ const isWriteSuccess = (toolName: string, output: unknown): boolean => {
 type StreamEvent =
   | { type: "text"; delta: string }
   | { type: "tool"; name: string; status: "start" | "done" | "error" }
-  | { type: "done"; messageId: string; wrote: boolean }
+  | {
+      type: "done";
+      messageId: string;
+      wrote: boolean;
+      // 本轮是否被硬边界截断：20 步上限或单步输出长度上限
+      truncated: boolean;
+      finishReason: string | null;
+      stepCount: number;
+    }
   | { type: "error"; message: string };
 
 export async function POST(request: Request) {
@@ -117,7 +125,6 @@ export async function POST(request: Request) {
       { status: 500 }
     );
   }
-
   try {
     const conversation = await convex.query(api.system.getConversationById, {
       internalKey,
@@ -323,6 +330,8 @@ export async function POST(request: Request) {
         let didWrite = false;
         let lastPersistedAt = 0;
         let finished = false;
+        let stepCount = 0;
+        let finishReason: string | null = null;
 
         const send = (event: StreamEvent) => {
           controller.enqueue(
@@ -392,6 +401,14 @@ export async function POST(request: Request) {
                 });
                 break;
               }
+              case "finish-step": {
+                stepCount += 1;
+                break;
+              }
+              case "finish": {
+                finishReason = part.finishReason ?? null;
+                break;
+              }
               case "error": {
                 send({
                   type: "error",
@@ -407,12 +424,18 @@ export async function POST(request: Request) {
             }
           }
 
-          // 模型只调工具、没写总结时，补一句可见的收尾，避免出现空气泡
+          // 硬边界：20 步上限，或单步输出了 maxOutputTokens。
+          const truncated = stepCount >= 20 || finishReason === "length";
+
+          // 模型只调工具、没写总结时，补一句可见的收尾，避免出现空气泡。
+          // 被截断时不再说“已完成”，避免把半截任务说成成功。
           const finalText =
             text.trim() ||
-            (toolResultCount > 0
-              ? `已完成 ${toolResultCount} 个文件操作。`
-              : "模型没有返回内容，请重试。");
+            (truncated
+              ? "已达到本轮执行上限，任务可能未完成。"
+              : toolResultCount > 0
+                ? `已完成 ${toolResultCount} 个文件操作。`
+                : "模型没有返回内容，请重试。");
 
           if (!text.trim()) {
             send({ type: "text", delta: finalText });
@@ -423,7 +446,14 @@ export async function POST(request: Request) {
             abortSignal.aborted ? "cancelled" : "completed"
           );
           finished = true;
-          send({ type: "done", messageId: assistantMessageId, wrote: didWrite });
+          send({
+            type: "done",
+            messageId: assistantMessageId,
+            wrote: didWrite,
+            truncated,
+            finishReason,
+            stepCount,
+          });
         } catch (error) {
           const aborted = abortSignal.aborted;
           const fallback = aborted
@@ -438,7 +468,14 @@ export async function POST(request: Request) {
               message:
                 error instanceof Error ? error.message : "生成失败，请稍后重试。",
             });
-            send({ type: "done", messageId: assistantMessageId, wrote: didWrite });
+            send({
+              type: "done",
+              messageId: assistantMessageId,
+              wrote: didWrite,
+              truncated: false,
+              finishReason: "error",
+              stepCount,
+            });
           }
         } finally {
           activeStreams.delete(assistantMessageId);

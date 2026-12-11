@@ -6,31 +6,6 @@ export default defineSchema({
     name: v.string(),
     ownerId: v.string(),
     updatedAt: v.number(),
-    // ── legacy：旧版 GitHub 导入导出 / WebContainer 设置留下的字段 ──
-    // 新代码不再读写，但保留在 schema 里，避免已存在的旧文档在 patch 时
-    // 因“多出字段”而校验失败。确认没有旧数据后可以再删。
-    importStatus: v.optional(
-      v.union(
-        v.literal("importing"),
-        v.literal("completed"),
-        v.literal("failed")
-      )
-    ),
-    exportStatus: v.optional(
-      v.union(
-        v.literal("exporting"),
-        v.literal("completed"),
-        v.literal("failed"),
-        v.literal("cancelled")
-      )
-    ),
-    exportRepoUrl: v.optional(v.string()),
-    settings: v.optional(
-      v.object({
-        installCommand: v.optional(v.string()),
-        devCommand: v.optional(v.string()),
-      })
-    ),
   }).index("by_owner", ["ownerId"]),
 
   files: defineTable({
@@ -41,8 +16,6 @@ export default defineSchema({
     content: v.optional(v.string()), // Text files only
     storageId: v.optional(v.id("_storage")), // Binary files only
     updatedAt: v.number(),
-    // 早期数据里可能没有这个字段；读取时统一按 1 处理，
-    // system.backfillFileVersions 会把它补齐。
     version: v.optional(v.number()),
     // 软删除：非空表示在回收站里，所有读取路径都要过滤掉
     deletedAt: v.optional(v.number()),
@@ -78,7 +51,6 @@ export default defineSchema({
     // 同一轮/同一批提案，用于“全部接受/拒绝”
     batchId: v.optional(v.string()),
     baseVersion: v.number(),
-    beforeContent: v.string(),
     afterContent: v.string(),
     status: v.union(
       v.literal("pending"),

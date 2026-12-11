@@ -17,7 +17,7 @@ import { PendingChangesBar } from "./pending-changes-bar";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-// 和左侧 AI 对话栏用同一套 Allotment：
+// 和右侧 AI 对话栏用同一套 Allotment：
 // - proportionalLayout 默认开启，窗口缩放时两栏按比例自适应
 // - maxSize 放宽到 1000px，不再被 55% / 800px 卡住
 const MIN_SIDEBAR_WIDTH = 200;

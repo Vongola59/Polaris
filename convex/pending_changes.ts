@@ -29,8 +29,8 @@ const validateEntryName = (name: string): string | null => {
   return null;
 };
 
-/** 同一个文件只保留一条 pending；旧提案直接丢弃，避免同一文件多条待审 */
-const removePendingForFile = async (
+/** 同一个文件只保留一条提案：写新提案前把它已有的（含待审）全部删掉 */
+const removeProposalForFile = async (
   ctx: MutationCtx,
   fileId: Id<"files">
 ) => {
@@ -40,9 +40,7 @@ const removePendingForFile = async (
     .collect();
 
   for (const change of existing) {
-    if (change.status === "pending") {
-      await ctx.db.delete(change._id);
-    }
+    await ctx.db.delete(change._id);
   }
 };
 
@@ -182,7 +180,6 @@ export const proposeCreate = mutation({
       conversationId: args.conversationId,
       kind: "create",
       baseVersion: 1,
-      beforeContent: "",
       afterContent: args.type === "file" ? args.content : "",
       affectedCount: 1,
       batchId: args.batchId,
@@ -196,7 +193,13 @@ export const proposeCreate = mutation({
 
 /**
  * Agent 侧：修改提案。
- * 同一个文件只保留一条 pending；同一轮连续改保留最初的 beforeContent / baseVersion。
+ *
+ * 不做版本冲突校验：提案总是以「写入这一刻」的文件内容为基准，
+ * 是否覆盖用户在提案生成后的修改，交给 diff 审阅由用户判断。
+ * 这样工具不会因为并发保存而失败或触发重试。
+ *
+ * 同一个文件只保留一条提案：每次写入都先删旧的（含待审），再按文件当前状态重建一条。
+ * 草稿文件重建为 create，接受时才会去掉 draft 标记；其余重建为 update。
  */
 export const upsert = mutation({
   args: {
@@ -205,8 +208,6 @@ export const upsert = mutation({
     fileId: v.id("files"),
     conversationId: v.optional(v.id("conversations")),
     batchId: v.optional(v.string()),
-    baseVersion: v.number(),
-    beforeContent: v.string(),
     afterContent: v.string(),
   },
   handler: async (ctx, args) => {
@@ -218,63 +219,26 @@ export const upsert = mutation({
       throw new Error("File not found in this project");
     }
 
-    const currentVersion = file.version ?? 1;
+    // 旧提案（不论状态）直接删掉，同一文件只留接下来这一条。
+    await removeProposalForFile(ctx, args.fileId);
 
-    if (currentVersion !== args.baseVersion) {
-      return {
-        ok: false as const,
-        conflict: true as const,
-        currentVersion,
-      };
-    }
+    // 还没被用户接受的草稿：新提案仍然是 create，接受后才对用户可见。
+    const isDraft = Boolean(file.draft);
 
-    const existing = await ctx.db
-      .query("pendingChanges")
-      .withIndex("by_file_status", (q) =>
-        q.eq("fileId", args.fileId).eq("status", "pending")
-      )
-      .first();
-
-    if (existing && kindOf(existing) === "update") {
-      await ctx.db.patch(existing._id, {
-        afterContent: args.afterContent,
-        conversationId: args.conversationId ?? existing.conversationId,
-        batchId: args.batchId ?? existing.batchId,
-        createdAt: Date.now(),
+    if (isDraft && file.type === "file") {
+      await ctx.db.patch(file._id, {
+        content: args.afterContent,
+        updatedAt: Date.now(),
       });
-
-      return { ok: true as const, id: existing._id, created: false };
-    }
-
-    if (existing && kindOf(existing) === "create") {
-      // 编辑一个还没被接受的 draft：同步更新提案和 draft 内容
-      await ctx.db.patch(existing._id, {
-        afterContent: args.afterContent,
-        batchId: args.batchId ?? existing.batchId,
-        createdAt: Date.now(),
-      });
-
-      if (file.type === "file") {
-        await ctx.db.patch(file._id, {
-          content: args.afterContent,
-          updatedAt: Date.now(),
-        });
-      }
-
-      return { ok: true as const, id: existing._id, created: false };
-    }
-
-    if (existing) {
-      await ctx.db.delete(existing._id);
     }
 
     const id = await ctx.db.insert("pendingChanges", {
       projectId: args.projectId,
       fileId: args.fileId,
       conversationId: args.conversationId,
-      kind: "update",
-      baseVersion: args.baseVersion,
-      beforeContent: args.beforeContent,
+      // 基准在 mutation 内读取，避免「工具先查一次、提交前文件又被改」的窗口。
+      kind: isDraft ? "create" : "update",
+      baseVersion: isDraft ? 1 : (file.version ?? 1),
       afterContent: args.afterContent,
       affectedCount: 1,
       batchId: args.batchId,
@@ -332,7 +296,7 @@ export const proposeDelete = mutation({
       );
     };
 
-    await removePendingForFile(ctx, args.fileId);
+    await removeProposalForFile(ctx, args.fileId);
 
     const id = await ctx.db.insert("pendingChanges", {
       projectId: args.projectId,
@@ -340,7 +304,6 @@ export const proposeDelete = mutation({
       conversationId: args.conversationId,
       kind: "delete",
       baseVersion: file.version ?? 1,
-      beforeContent: "",
       afterContent: "",
       affectedCount: countSubtree(args.fileId),
       batchId: args.batchId,
@@ -390,7 +353,7 @@ export const proposeRename = mutation({
       return { ok: true as const, draft: true as const };
     }
 
-    await removePendingForFile(ctx, args.fileId);
+    await removeProposalForFile(ctx, args.fileId);
 
     const id = await ctx.db.insert("pendingChanges", {
       projectId: args.projectId,
@@ -399,7 +362,6 @@ export const proposeRename = mutation({
       kind: "rename",
       newName: args.newName,
       baseVersion: file.version ?? 1,
-      beforeContent: "",
       afterContent: "",
       affectedCount: 1,
       batchId: args.batchId,
@@ -480,7 +442,6 @@ export const getByProject = query({
           baseVersion: change.baseVersion,
           currentVersion: file.version ?? 1,
           currentContent: file.content ?? "",
-          beforeContent: change.beforeContent,
           afterContent: change.afterContent,
           createdAt: change.createdAt,
         };
@@ -532,8 +493,8 @@ const applyChange = async (
   ctx: MutationCtx,
   { change, file, project }: ChangeContext
 ) => {
-  // 接受时不再用版本号阻断：diff 会以当前最新内容为基准，
-  // 由用户判断是否覆盖。提案生成阶段的版本校验仍然保留。
+  // 是否过期由调用方（accept / acceptAll）在同一个事务里先用
+  // expectedVersion 校验；这里只负责把变更落到文件上。
   const currentVersion = file.version ?? 1;
   const kind = kindOf(change);
   const now = Date.now();
@@ -664,9 +625,21 @@ const applyChange = async (
 export const accept = mutation({
   args: {
     changeId: v.id("pendingChanges"),
+    // 用户看到 diff 时的文件版本；审阅期间文件又被保存过则拒绝应用。
+    expectedVersion: v.number(),
   },
   handler: async (ctx, args) => {
     const context = await loadAuthorizedChange(ctx, args.changeId);
+    const currentVersion = context.file.version ?? 1;
+
+    if (currentVersion !== args.expectedVersion) {
+      return {
+        ok: false as const,
+        reason: "stale" as const,
+        currentVersion,
+      };
+    }
+
     return applyChange(ctx, context);
   },
 });
@@ -676,6 +649,15 @@ export const acceptAll = mutation({
   args: {
     projectId: v.id("projects"),
     batchId: v.optional(v.string()),
+    // 与 accept 同理：只应用审阅时看到的版本，期间被改过的项跳过。
+    expectedVersions: v.optional(
+      v.array(
+        v.object({
+          changeId: v.id("pendingChanges"),
+          version: v.number(),
+        })
+      )
+    ),
   },
   handler: async (ctx, args) => {
     const identity = await verifyAuth(ctx);
@@ -686,6 +668,13 @@ export const acceptAll = mutation({
     if (project.ownerId !== identity.subject) {
       throw new Error("Unauthorized to access this project");
     }
+
+    const expectedVersionByChange = new Map<string, number>(
+      (args.expectedVersions ?? []).map((item) => [
+        item.changeId as string,
+        item.version,
+      ])
+    );
 
     const changes = args.batchId
       ? await ctx.db
@@ -703,6 +692,7 @@ export const acceptAll = mutation({
 
     let accepted = 0;
     let failed = 0;
+    let stale = 0;
 
     for (const change of changes) {
       try {
@@ -720,6 +710,16 @@ export const acceptAll = mutation({
           continue;
         }
 
+        const expectedVersion = expectedVersionByChange.get(change._id as string);
+
+        if (
+          expectedVersion !== undefined &&
+          (file.version ?? 1) !== expectedVersion
+        ) {
+          stale += 1;
+          continue;
+        }
+
         const result = await applyChange(ctx, {
           change,
           file,
@@ -733,7 +733,7 @@ export const acceptAll = mutation({
       }
     }
 
-    return { accepted, failed };
+    return { accepted, failed, stale };
   },
 });
 

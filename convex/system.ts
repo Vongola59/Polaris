@@ -250,54 +250,6 @@ export const getFileById = query({
   },
 });
 
-// Used for Agent "UpdateFile" tool
-export const updateFile = mutation({
-  args: {
-    internalKey: v.string(),
-    fileId: v.id("files"),
-    content: v.string(),
-    version: v.number(),
-  },
-  handler: async (ctx, args) => {
-    validateInternalKey(args.internalKey);
-
-    const file = await ctx.db.get(args.fileId);
-
-    if (!file || file.deletedAt) {
-      throw new Error("File not found");
-    }
-
-    // 版本冲突不再抛异常：改成返回结构化结果。
-    // 原因有两个：
-    // ① 调用方（AI 工具）需要拿到"当前版本号"，才能把最新内容回喂给模型重新生成修改；
-    // ② 用异常做流程控制依赖 message 文本匹配，改个文案就失效，
-    //    而且 Convex 对普通 Error 的 message 在生产环境可能被脱敏。
-    const currentVersion = file.version ?? 1;
-
-    if (currentVersion !== args.version) {
-      return {
-        ok: false as const,
-        conflict: true as const,
-        currentVersion,
-      };
-    }
-
-    const nextVersion = currentVersion + 1;
-
-    await ctx.db.patch(args.fileId, {
-      content: args.content,
-      updatedAt: Date.now(),
-      version: nextVersion,
-    });
-
-    return {
-      ok: true as const,
-      conflict: false as const,
-      currentVersion: nextVersion,
-    };
-  },
-});
-
 // Used for Agent "CreateFile" tool
 export const createProjectWithConversation = mutation({
   args: {
@@ -327,10 +279,7 @@ export const createProjectWithConversation = mutation({
   },
 });
 
-/**
- * 一次性迁移：把早期没有 version 字段的 files 补成 1。
- * 运行：npx convex run system:backfillFileVersions '{"internalKey":"..."}'
- */
+/** 定时清理超过 5 分钟仍处于 processing 状态的消息。 */
 export const reapStaleProcessing = internalMutation({
   args: {},
   handler: async (ctx) => {
